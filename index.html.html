@@ -1,0 +1,3844 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>謄本・公図・写真 まとめ印刷＆20MB以下PDF結合ツール</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- PDF.js (v3.11.174 CDN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- jsPDF (v2.5.1 CDN) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    html, body {
+      height: 100dvh;
+      max-height: 100dvh;
+      overflow: hidden;
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      overscroll-behavior: none;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    /* スクロールバー軽量化 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+
+    .touch-none-el {
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    /* ============================================================
+       スマホ自動ズーム100%防止のインライン直接テキストボックス
+       textarea の font-size は常に 16px に固定し、
+       見た目の大きさは transform: scale() で滑らかに制御する
+       ============================================================ */
+    .inline-text-node {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 25;
+      touch-action: none;
+      transform-origin: top left;
+    }
+
+    .inline-textarea-scaler {
+      transform-origin: top left;
+      position: relative;
+      display: inline-block;
+    }
+
+    .inline-textarea {
+      display: block;
+      font-size: 16px !important; /* iOS Safari の自動画面ズームを完全防止 */
+      line-height: 1.25;
+      font-weight: 700;
+      font-family: 'Noto Sans JP', 'Inter', sans-serif;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      padding: 1px 3px;
+      margin: 0;
+      resize: none;
+      overflow: hidden;
+      outline: none;
+      white-space: pre;
+      min-width: 44px;
+      min-height: 22px;
+      color: #1e293b;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .inline-textarea.bg-white-on {
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .inline-text-node.is-selected .inline-textarea {
+      border-color: #2563eb;
+      border-style: dashed;
+    }
+
+    .inline-textarea::placeholder {
+      color: rgba(100, 116, 139, 0.72);
+      font-weight: 600;
+    }
+
+    /* コンパクトな操作ハンドル（見た目は小さく邪魔にならず、タップしやすい余白を確保） */
+    .compact-ctrl-hit {
+      position: absolute;
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 35;
+      touch-action: none;
+    }
+
+    /* サムネイル複数選択＆隙間インジケーター */
+    .thumb-card-dragging {
+      opacity: 0.30;
+      transform: scale(0.93);
+    }
+    .insert-gap-indicator {
+      width: 4px;
+      height: 54px;
+      border-radius: 9999px;
+      background: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.24);
+      position: relative;
+      transition: transform 0.1s ease;
+    }
+    .insert-gap-indicator::before,
+    .insert-gap-indicator::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      background: #2563eb;
+      border: 2px solid #ffffff;
+    }
+    .insert-gap-indicator::before {
+      top: -4px;
+    }
+    .insert-gap-indicator::after {
+      bottom: -4px;
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-item {
+      animation: toastIn 0.18s ease-out forwards;
+    }
+
+    /* ============================================================
+       一括印刷専用スタイル (@media print)
+       A4サイズ・1ページ1枚・余計なUI完全非表示で直接コピー機選択ダイアログへ
+       ============================================================ */
+    #print-root {
+      display: none;
+    }
+
+    @media print {
+      @page {
+        size: A4;
+        margin: 6mm;
+      }
+      html, body {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      body > *:not(#print-root) {
+        display: none !important;
+      }
+      #print-root {
+        display: block !important;
+        width: 100% !important;
+        background: #ffffff !important;
+      }
+      .print-sheet {
+        width: 100%;
+        height: 282mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        page-break-after: always;
+        break-after: page;
+        page-break-inside: avoid;
+        break-inside: avoid;
+        overflow: hidden;
+      }
+      .print-sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .print-sheet canvas,
+      .print-sheet img {
+        max-width: 100% !important;
+        max-height: 100% !important;
+        width: auto !important;
+        height: auto !important;
+        object-fit: contain;
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 flex flex-col select-none">
+
+  <!-- ★一括印刷用コンテナ（window.print() 実行時に同期描画された全ページCanvasが並ぶ） -->
+  <div id="print-root"></div>
+
+  <!-- ★ドラッグ中の視覚カード（余計な文章は一切出さず、カードの重なりと複数枚バッジのみ表示） -->
+  <div id="thumb-drag-ghost" class="hidden fixed z-[9800] pointer-events-none -translate-x-1/2 -translate-y-full">
+    <div class="relative w-12 h-14">
+      <div id="ghost-stack-bg2" class="hidden absolute inset-0 translate-x-2 -translate-y-2 rounded-lg bg-white border-2 border-blue-300 shadow-md"></div>
+      <div id="ghost-stack-bg1" class="hidden absolute inset-0 translate-x-1 -translate-y-1 rounded-lg bg-white border-2 border-blue-400 shadow-md"></div>
+      <div class="relative w-full h-full rounded-lg bg-white border-2 border-blue-600 shadow-xl overflow-hidden flex items-center justify-center p-0.5">
+        <img id="ghost-thumb-img" src="" alt="" class="max-w-full max-h-full object-contain" />
+      </div>
+      <span id="ghost-count-badge" class="hidden absolute -top-2 -right-2 min-w-[20px] h-5 px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold shadow-md border-2 border-white items-center justify-center"></span>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast-box" class="fixed top-14 right-3 z-[9999] flex flex-col gap-1.5 pointer-events-none max-w-xs sm:max-w-sm w-full px-2 sm:px-0"></div>
+
+  <!-- 進捗モーダル -->
+  <div id="progress-modal" class="hidden fixed inset-0 z-[9500] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+          <svg class="animate-spin h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <h3 id="progress-title" class="text-sm sm:text-base font-bold text-slate-900 truncate">処理中...</h3>
+          <p id="progress-sub" class="text-xs text-slate-500 mt-0.5 leading-snug">しばらくお待ちください</p>
+        </div>
+      </div>
+      <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden border border-slate-200">
+        <div id="progress-bar" class="bg-blue-600 h-full rounded-full transition-all duration-150" style="width: 0%"></div>
+      </div>
+      <div class="flex items-center justify-between text-xs text-slate-500 font-mono">
+        <span id="progress-count">0 / 0</span>
+        <span id="progress-pct">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- カスタム確認モーダル（全ページトリミング適用確認など） -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-[9400] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-5 space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
+          <i data-lucide="help-circle" class="w-5 h-5"></i>
+        </div>
+        <div class="space-y-1">
+          <h3 id="confirm-title" class="text-sm font-bold text-slate-900">確認</h3>
+          <p id="confirm-desc" class="text-xs sm:text-sm text-slate-600 leading-relaxed"></p>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" id="confirm-cancel" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer">
+          キャンセル
+        </button>
+        <button type="button" id="confirm-ok" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+          適用する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       1. ヘッダー（常時上部固定）
+       ============================================================ -->
+  <header class="bg-white border-b border-slate-200 shrink-0 z-30">
+    <div class="px-2.5 sm:px-4 h-12 sm:h-14 flex items-center justify-between gap-1.5 sm:gap-3">
+      <!-- アプリ名＆ローカル完結バッジ -->
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+          <i data-lucide="files" class="w-4 h-4"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-xs sm:text-sm md:text-base font-bold text-slate-900 truncate">謄本・写真 まとめ印刷＆PDF結合</h1>
+            <span class="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+              <i data-lucide="shield-check" class="w-3 h-3"></i>完全ブラウザ完結
+            </span>
+          </div>
+          <p id="header-status" class="text-[10px] sm:text-xs text-slate-500 truncate">ファイル未選択（外部送信なし）</p>
+        </div>
+      </div>
+
+      <!-- 主要アクションボタン群 -->
+      <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+        <input id="file-input" type="file" multiple accept="application/pdf,image/*" class="hidden" />
+
+        <button
+          type="button"
+          id="btn-add-files"
+          class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-1 border border-slate-300/80 transition cursor-pointer"
+        >
+          <i data-lucide="folder-plus" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600"></i>
+          <span class="hidden md:inline">ファイル追加</span>
+          <span class="md:hidden">追加</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-load-sample"
+          title="4枚のサンプル謄本・公図を読み込んで複数選択や書き込みを試せます"
+          class="hidden sm:flex px-2.5 py-1.5 sm:py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold items-center gap-1 border border-amber-200 transition cursor-pointer"
+        >
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-600"></i>
+          <span class="hidden xl:inline">サンプル謄本(4枚)で試す</span>
+          <span class="xl:hidden">サンプル4枚</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-batch-print"
+          disabled
+          class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold flex items-center gap-1 shadow-xs transition cursor-pointer"
+        >
+          <i data-lucide="printer" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <span>一括印刷</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-export-pdf"
+          disabled
+          class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer"
+        >
+          <i data-lucide="download" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <span>PDF結合<span class="hidden md:inline"> (20MB以下)</span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ============================================================
+       2. ツール切替バー ＆ サブツールバー
+       ============================================================ -->
+  <div id="toolbars-container" class="hidden bg-white border-b border-slate-200 shrink-0 z-30">
+    <div class="px-2 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-1.5">
+
+      <!-- PC・タブレット用 5モード切替タブ -->
+      <div class="hidden sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+        <button type="button" data-tool="select" class="tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-white text-blue-700 shadow-xs cursor-pointer">
+          <i data-lucide="mouse-pointer" class="w-3.5 h-3.5"></i>
+          <span>確認/選択</span>
+        </button>
+        <button type="button" data-tool="crop" class="tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 cursor-pointer">
+          <i data-lucide="crop" class="w-3.5 h-3.5"></i>
+          <span>トリミング</span>
+        </button>
+        <button type="button" data-tool="line" class="tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 cursor-pointer">
+          <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+          <span>直線</span>
+        </button>
+        <button type="button" data-tool="pen" class="tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 cursor-pointer">
+          <i data-lucide="pen-tool" class="w-3.5 h-3.5"></i>
+          <span>フリー線</span>
+        </button>
+        <button type="button" data-tool="text" class="tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 cursor-pointer">
+          <i data-lucide="type" class="w-3.5 h-3.5"></i>
+          <span>テキスト</span>
+        </button>
+      </div>
+
+      <!-- サブバーA：トリミング設定（基本は個別 ＋ リセット ＋ 全ページに適用） -->
+      <div id="subbar-crop" class="hidden items-center flex-wrap gap-1.5 text-xs">
+        <span class="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold border border-blue-200 text-[11px]">
+          個別トリミング中
+        </span>
+        <button
+          type="button"
+          id="btn-crop-reset"
+          class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition cursor-pointer"
+        >
+          このページをリセット
+        </button>
+        <button
+          type="button"
+          id="btn-crop-apply-all"
+          class="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs flex items-center gap-1 transition cursor-pointer"
+        >
+          <i data-lucide="copy-check" class="w-3.5 h-3.5"></i>
+          <span>全ページに適用</span>
+        </button>
+      </div>
+
+      <!-- サブバーB：色・線の太さ・濃さ・文字サイズ・背景白・選択削除 -->
+      <div id="subbar-style" class="hidden items-center flex-wrap gap-1.5 text-xs">
+        <!-- 5色パレット（黒・赤・青・緑・オレンジ） -->
+        <div class="flex items-center gap-1.5 bg-slate-100 px-2 py-1 rounded-xl border border-slate-200">
+          <button type="button" data-color="#1e293b" title="黒" class="color-swatch w-5 h-5 rounded-full bg-slate-800 ring-2 ring-offset-1 ring-blue-600 cursor-pointer"></button>
+          <button type="button" data-color="#dc2626" title="赤" class="color-swatch w-5 h-5 rounded-full bg-red-600 cursor-pointer"></button>
+          <button type="button" data-color="#2563eb" title="青" class="color-swatch w-5 h-5 rounded-full bg-blue-600 cursor-pointer"></button>
+          <button type="button" data-color="#16a34a" title="緑" class="color-swatch w-5 h-5 rounded-full bg-green-600 cursor-pointer"></button>
+          <button type="button" data-color="#ea580c" title="オレンジ" class="color-swatch w-5 h-5 rounded-full bg-orange-600 cursor-pointer"></button>
+        </div>
+
+        <!-- 線オプション（濃さ：標準=0.95 / 薄め=0.38、太さ：細い=0.003 / 中=0.011 / 太い=0.024） -->
+        <div id="ctrl-line-group" class="hidden items-center gap-1.5">
+          <div class="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+            <button type="button" data-opacity="0.95" class="opacity-opt px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-blue-700 shadow-2xs cursor-pointer">標準</button>
+            <button type="button" data-opacity="0.38" class="opacity-opt px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 cursor-pointer">薄め</button>
+          </div>
+
+          <div class="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+            <button type="button" data-width="0.003" class="width-opt px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 cursor-pointer">細い</button>
+            <button type="button" data-width="0.011" class="width-opt px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-blue-700 shadow-2xs cursor-pointer">中</button>
+            <button type="button" data-width="0.024" class="width-opt px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 cursor-pointer">太い</button>
+          </div>
+        </div>
+
+        <!-- テキストオプション（－ / スライダー / ＋ ＆ 背景白: OFF/ON） -->
+        <div id="ctrl-text-group" class="hidden items-center gap-1.5">
+          <div class="flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-xl border border-slate-200">
+            <button type="button" id="btn-font-minus" class="w-6 h-6 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-bold flex items-center justify-center cursor-pointer">－</button>
+            <input id="slider-font-size" type="range" min="12" max="90" value="30" class="w-16 sm:w-22 accent-blue-600 cursor-pointer" />
+            <button type="button" id="btn-font-plus" class="w-6 h-6 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-bold flex items-center justify-center cursor-pointer">＋</button>
+            <span id="label-font-size" class="text-[11px] font-mono font-bold text-blue-700 w-7 text-center">30</span>
+          </div>
+
+          <button
+            type="button"
+            id="btn-text-bg"
+            class="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 text-[11px] font-semibold transition cursor-pointer"
+          >
+            背景白: OFF
+          </button>
+        </div>
+
+        <!-- 選択中の直線・フリー線・テキスト削除ボタン -->
+        <button
+          type="button"
+          id="btn-delete-selected"
+          class="hidden px-2 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold items-center gap-1 shadow-2xs transition cursor-pointer"
+        >
+          <i data-lucide="trash-2" class="w-3 h-3"></i>
+          <span>削除</span>
+        </button>
+      </div>
+
+      <!-- ★右端：回転 ・ 元に戻す(Undo) ・ やり直す/進む(Redo) ・ 全消去 -->
+      <div class="flex items-center gap-1 ml-auto">
+        <button
+          type="button"
+          id="btn-rotate"
+          title="このページを90度回転"
+          class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+        >
+          <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+          <span class="hidden xl:inline">回転</span>
+        </button>
+
+        <!-- 元に戻す / やり直す(先に進む) ペアボタン -->
+        <div class="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+          <button
+            type="button"
+            id="btn-undo"
+            disabled
+            title="元に戻す (Ctrl+Z / Cmd+Z)"
+            class="px-2 py-1 rounded-md hover:bg-white text-slate-700 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+          >
+            <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+            <span class="hidden md:inline">戻す</span>
+          </button>
+          <div class="w-px h-3.5 bg-slate-300/70 mx-0.5"></div>
+          <button
+            type="button"
+            id="btn-redo"
+            disabled
+            title="やり直す / 先に進む (Ctrl+Y / Cmd+Shift+Z)"
+            class="px-2 py-1 rounded-md hover:bg-white text-slate-700 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+          >
+            <i data-lucide="redo-2" class="w-3.5 h-3.5"></i>
+            <span class="hidden md:inline">進む</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          id="btn-clear-page"
+          title="このページの線と文字をすべて消去"
+          class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+        >
+          <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+          <span class="hidden lg:inline">消去</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       3. メイン作業エリア
+       ============================================================ -->
+  <main class="flex-1 relative overflow-hidden flex flex-col bg-slate-200/80">
+
+    <!-- 初期ドロップゾーン -->
+    <div id="empty-view" class="flex-1 flex items-center justify-center p-4 overflow-y-auto">
+      <div class="max-w-xl w-full bg-white rounded-3xl border-2 border-dashed border-slate-300 hover:border-blue-500 transition p-6 sm:p-10 text-center shadow-xs space-y-5">
+        <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+          <i data-lucide="file-up" class="w-7 h-7 sm:w-8 sm:h-8"></i>
+        </div>
+        <div class="space-y-2">
+          <h2 class="text-base sm:text-xl font-bold text-slate-900">謄本PDF・公図・現場写真をまとめてここにドロップ</h2>
+          <p class="text-xs sm:text-sm text-slate-500 leading-relaxed">
+            複数ページの<strong>同時選択・範囲選択による一括ドラッグ移動</strong>、個別/全ページトリミング、後から1本ずつ選択・削除できる直線＆フリー線、直接テキスト入力、<strong>戻す・進む（Undo/Redo）</strong>に対応。<br class="hidden sm:inline" />
+            <strong>「一括印刷」</strong>で直接プリンター選択画面が開き、<strong>「PDF結合」</strong>では20MB以下に自動最適化します。
+          </p>
+        </div>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            id="btn-hero-select"
+            class="w-full sm:w-auto px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <i data-lucide="folder-open" class="w-5 h-5"></i>
+            <span>PDF・写真を選択する</span>
+          </button>
+          <button
+            type="button"
+            id="btn-hero-sample"
+            class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-sm font-semibold border border-amber-200 flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <i data-lucide="sparkles" class="w-4 h-4 text-amber-600"></i>
+            <span>サンプル謄本(4枚)で試す</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- メインプレビュー＆編集ステージ -->
+    <div id="stage-view" class="hidden flex-1 relative overflow-hidden flex flex-col">
+
+      <!-- 上部左上：「1 / N ページ」のみスッキリ表示 -->
+      <div class="absolute top-2 left-2.5 sm:left-4 z-30 flex items-center">
+        <span id="page-badge" class="px-2.5 py-1 rounded-full bg-slate-900/90 text-white text-[11px] sm:text-xs font-bold shadow-md whitespace-nowrap">
+          1 / 1 ページ
+        </span>
+      </div>
+
+      <!-- 画面上に絶対常設のズームコントロール（－ / 100%全体リセット / ＋） -->
+      <div class="absolute top-2 right-2.5 sm:right-4 z-30 flex items-center bg-slate-900/90 text-white rounded-full p-0.5 shadow-lg backdrop-blur-xs border border-slate-700/60">
+        <button
+          type="button"
+          id="btn-zoom-out"
+          title="引きで見る（縮小）"
+          class="w-7 h-7 sm:w-8 sm:h-7 rounded-full hover:bg-white/15 active:scale-95 flex items-center justify-center text-sm font-bold transition cursor-pointer"
+        >
+          －
+        </button>
+        <button
+          type="button"
+          id="btn-zoom-reset"
+          title="タップで全体表示（100%）に一発リセット"
+          class="px-2 h-7 rounded-full hover:bg-white/15 text-[11px] font-mono font-bold min-w-[48px] text-center transition cursor-pointer"
+        >
+          100%
+        </button>
+        <button
+          type="button"
+          id="btn-zoom-in"
+          title="詳細をアップで見る（拡大）"
+          class="w-7 h-7 sm:w-8 sm:h-7 rounded-full hover:bg-white/15 active:scale-95 flex items-center justify-center text-sm font-bold transition cursor-pointer"
+        >
+          ＋
+        </button>
+      </div>
+
+      <!-- ページ移動用の矢印は、左右中央に据え置き固定した「◀」「▶」のみ -->
+      <button
+        type="button"
+        id="btn-prev-fixed"
+        title="前のページ (◀)"
+        class="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-30 w-9 h-13 sm:w-11 sm:h-15 rounded-2xl bg-slate-900/65 hover:bg-slate-900 active:scale-95 disabled:opacity-20 disabled:pointer-events-none text-white shadow-lg flex items-center justify-center transition cursor-pointer backdrop-blur-xs"
+      >
+        <i data-lucide="chevron-left" class="w-5 h-5 sm:w-7 sm:h-7"></i>
+      </button>
+
+      <button
+        type="button"
+        id="btn-next-fixed"
+        title="次のページ (▶)"
+        class="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-30 w-9 h-13 sm:w-11 sm:h-15 rounded-2xl bg-slate-900/65 hover:bg-slate-900 active:scale-95 disabled:opacity-20 disabled:pointer-events-none text-white shadow-lg flex items-center justify-center transition cursor-pointer backdrop-blur-xs"
+      >
+        <i data-lucide="chevron-right" class="w-5 h-5 sm:w-7 sm:h-7"></i>
+      </button>
+
+      <!-- キャンバス中央配置＆ズーム対応スクロール枠 -->
+      <div id="stage-scroll" class="flex-1 overflow-auto flex px-10 sm:px-14 pt-11 pb-6 touch-none-el">
+        <div id="canvas-holder" class="relative shadow-xl bg-white select-none m-auto shrink-0">
+          <canvas id="main-canvas" class="block touch-none-el"></canvas>
+          <!-- コンパクトな線・文字ハンドル＋直接入力テキストオーバーレイ層 -->
+          <div id="overlay-layer" class="absolute inset-0 overflow-visible pointer-events-none"></div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ============================================================
+       4. 下部サムネイルバー（複数ページの同時選択・範囲選択・一括ドラッグ挿入対応）
+          ＆ スマホ用5モード切替バー
+       ============================================================ -->
+  <footer id="bottom-bar" class="hidden bg-white border-t border-slate-200 shrink-0 z-30">
+    <div class="px-2.5 py-1.5 flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/90">
+      <!-- サムネイル横スクロールストリップ -->
+      <div id="thumb-strip" class="flex items-center overflow-x-auto py-1 flex-1 select-none"></div>
+
+      <!-- 右端補助ボタン：範囲選択（スマホ/PC共通）・複数選択解除・全クリア -->
+      <div class="shrink-0 pl-2 border-l border-slate-200 flex flex-col sm:flex-row items-center gap-1">
+        <button
+          type="button"
+          id="btn-range-mode"
+          title="ONにすると1枚目と2枚目をタップするだけで連続する範囲を一括選択できます（PCではShift+クリックでも範囲選択可）"
+          class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-[10px] sm:text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+        >
+          範囲選択
+        </button>
+
+        <button
+          type="button"
+          id="btn-clear-multi-sel"
+          title="ページの複数選択を解除"
+          class="hidden px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] sm:text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
+        >
+          <span id="multi-sel-count-label">2枚解除</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-clear-all"
+          class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-[10px] sm:text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+        >
+          全クリア
+        </button>
+      </div>
+    </div>
+
+    <!-- スマホ専用 5モード切替ボタン -->
+    <div class="sm:hidden grid grid-cols-5 gap-1 p-1.5 bg-white">
+      <button type="button" data-tool="select" class="tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-blue-600 text-white text-[10px] font-bold shadow-xs">
+        <i data-lucide="mouse-pointer" class="w-4 h-4"></i>
+        <span>確認/選択</span>
+      </button>
+      <button type="button" data-tool="crop" class="tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-slate-50 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+        <i data-lucide="crop" class="w-4 h-4"></i>
+        <span>トリミング</span>
+      </button>
+      <button type="button" data-tool="line" class="tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-slate-50 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+        <i data-lucide="minus" class="w-4 h-4"></i>
+        <span>直線</span>
+      </button>
+      <button type="button" data-tool="pen" class="tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-slate-50 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+        <i data-lucide="pen-tool" class="w-4 h-4"></i>
+        <span>フリー線</span>
+      </button>
+      <button type="button" data-tool="text" class="tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-slate-50 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+        <i data-lucide="type" class="w-4 h-4"></i>
+        <span>テキスト</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ファイルドロップオーバーレイ -->
+  <div id="drop-mask" class="hidden fixed inset-0 z-[9000] bg-blue-600/20 backdrop-blur-xs border-4 border-dashed border-blue-600 flex items-center justify-center pointer-events-none">
+    <div class="bg-white px-6 py-4 rounded-2xl shadow-xl text-blue-700 font-bold text-sm sm:text-base flex items-center gap-2">
+      <i data-lucide="download-cloud" class="w-6 h-6"></i>
+      <span>ここにドロップしてページを追加</span>
+    </div>
+  </div>
+
+  <script>
+    // ============================================================
+    // 0. 初期設定
+    // ============================================================
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    }
+    lucide.createIcons();
+
+    const MAX_BYTES_20MB = 20 * 1024 * 1024; // 20MB (20,971,520 bytes)
+    const SAFE_MAX_SIDE = 2800;
+    const MAX_HISTORY_STEPS = 60; // Undo / Redo 最大履歴保持ステップ数
+
+    // ============================================================
+    // 1. アプリ状態管理 ＆ 一貫したUndo/Redo履歴スタック
+    // ============================================================
+    const state = {
+      pages: [],
+      currentIndex: 0,
+      tool: "select", // 'select' | 'crop' | 'line' | 'pen' | 'text'
+
+      // ★アプリ全体の一貫したアクション履歴（テキスト・直線・フリー線・トリミング・回転・並び替え・削除すべて対応）
+      historyUndo: [],
+      historyRedo: [],
+
+      // 画面ズーム倍率（1.0 = 画面ぴったり100%、0.5〜3.5倍まで自在に変更可能）
+      zoom: 1.0,
+
+      // 複数ページの同時選択＆範囲選択ステート
+      selectedPageIds: new Set(),
+      lastAnchorPageId: null,
+      rangeSelectMode: false,
+      rangeStartIdx: null,
+
+      // 描画スタイル初期値：濃さ「標準(0.95)」、太さ「中(0.011)」
+      color: "#1e293b",
+      opacity: 0.95,
+      widthRatio: 0.011, // 細い: 0.003, 中: 0.011, 太い: 0.024
+
+      // テキスト初期値：サイズ30、背景白OFF（完全透明）
+      fontSizeUI: 30,
+      textBgWhite: false,
+
+      // 選択中のオブジェクト（直線・フリー線・テキストすべて個別選択＆削除可能）
+      selectedLineId: null,
+      selectedPenId: null,
+      selectedTextId: null,
+
+      // 表示座標変換キャッシュ
+      view: {
+        baseFitW: 1,
+        baseFitH: 1,
+        dispW: 1,
+        dispH: 1,
+        vLeft: 0,
+        vTop: 0,
+        vW: 1,
+        vH: 1
+      },
+
+      // ポインタ＆マルチタッチ状態
+      pointerActive: false,
+      actionMode: null, // 'pan-stage' | 'crop-handle' | 'line-create' | 'line-p1' | 'line-p2' | 'line-move' | 'pen-draw' | 'pen-hit-pending'
+      pendingHitPenId: null,
+      preActionSnapshot: null, // ドラッグ・編集開始前のUndo用スナップショット
+      cropHandleId: null,
+      dragStart: null,
+      origCrop: null,
+      origLine: null,
+      activeLineObj: null,
+      activePenObj: null,
+
+      // スマホ2本指ピンチズーム＆スクロール状態（テキスト・線モードでも誤描画ゼロ）
+      pinchActive: false,
+      pinchCooldownUntil: 0,
+      pinchStartDist: 1,
+      pinchStartZoom: 1,
+      pinchStartMidX: 0,
+      pinchStartMidY: 0,
+      pinchStartScrollLeft: 0,
+      pinchStartScrollTop: 0,
+
+      // サムネイル「単体／複数一括の隙間挿入」ドラッグ状態
+      thumbDraggingIndices: null,
+      thumbInsertSlotIdx: null
+    };
+
+    const nextTick = () => new Promise((r) => setTimeout(r, 16));
+
+    // ============================================================
+    // 2. ★一貫した Undo（元に戻す） / Redo（やり直す・先に進む）履歴エンジン
+    //    巨大な画像データ(imgEl/srcDataUrl)は参照共有のまま軽量クローンし、
+    //    どんな操作も瞬時に「戻す」「進む」を往復できる設計
+    // ============================================================
+    function captureAppSnapshot() {
+      return {
+        currentIndex: state.currentIndex,
+        selectedLineId: state.selectedLineId,
+        selectedPenId: state.selectedPenId,
+        selectedTextId: state.selectedTextId,
+        selectedPageIds: Array.from(state.selectedPageIds),
+        pages: state.pages.map((p) => ({
+          id: p.id,
+          name: p.name,
+          srcDataUrl: p.srcDataUrl,
+          imgEl: p.imgEl,
+          width: p.width,
+          height: p.height,
+          crop: { ...p.crop },
+          lines: p.lines.map((l) => ({ ...l })),
+          pens: p.pens.map((pen) => ({
+            ...pen,
+            points: pen.points.map((pt) => ({ x: pt.x, y: pt.y }))
+          })),
+          texts: p.texts.map((t) => ({ ...t }))
+        }))
+      };
+    }
+
+    function pushUndoSnapshot(explicitSnapshot = null) {
+      const snap = explicitSnapshot || captureAppSnapshot();
+      state.historyUndo.push(snap);
+      if (state.historyUndo.length > MAX_HISTORY_STEPS) {
+        state.historyUndo.shift();
+      }
+      // 新しい操作が行われたら未来側のRedoスタックをクリア
+      state.historyRedo = [];
+      syncUndoRedoButtonsUI();
+    }
+
+    function applyAppSnapshot(snap) {
+      if (!snap) return;
+      state.pages = snap.pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        srcDataUrl: p.srcDataUrl,
+        imgEl: p.imgEl,
+        width: p.width,
+        height: p.height,
+        crop: { ...p.crop },
+        lines: p.lines.map((l) => ({ ...l })),
+        pens: p.pens.map((pen) => ({
+          ...pen,
+          points: pen.points.map((pt) => ({ x: pt.x, y: pt.y }))
+        })),
+        texts: p.texts.map((t) => ({ ...t }))
+      }));
+
+      state.currentIndex = Math.max(0, Math.min(snap.currentIndex, Math.max(0, state.pages.length - 1)));
+      state.selectedPageIds = new Set(snap.selectedPageIds || []);
+
+      const curPage = state.pages[state.currentIndex];
+      state.selectedLineId =
+        curPage && snap.selectedLineId && curPage.lines.some((l) => l.id === snap.selectedLineId)
+          ? snap.selectedLineId
+          : null;
+      state.selectedPenId =
+        curPage && snap.selectedPenId && curPage.pens.some((p) => p.id === snap.selectedPenId)
+          ? snap.selectedPenId
+          : null;
+      state.selectedTextId =
+        curPage && snap.selectedTextId && curPage.texts.some((t) => t.id === snap.selectedTextId)
+          ? snap.selectedTextId
+          : null;
+
+      refreshUI();
+      if (state.pages.length) {
+        renderStage();
+      }
+      syncUndoRedoButtonsUI();
+    }
+
+    function performUndo() {
+      // テキスト入力欄フォーカス中であれば先に確定させる
+      if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+        document.activeElement.blur();
+      }
+      if (!state.historyUndo.length) return;
+      const currentSnap = captureAppSnapshot();
+      const prevSnap = state.historyUndo.pop();
+      state.historyRedo.push(currentSnap);
+      applyAppSnapshot(prevSnap);
+    }
+
+    function performRedo() {
+      if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+        document.activeElement.blur();
+      }
+      if (!state.historyRedo.length) return;
+      const currentSnap = captureAppSnapshot();
+      const nextSnap = state.historyRedo.pop();
+      state.historyUndo.push(currentSnap);
+      applyAppSnapshot(nextSnap);
+    }
+
+    function syncUndoRedoButtonsUI() {
+      const undoBtn = document.getElementById("btn-undo");
+      const redoBtn = document.getElementById("btn-redo");
+      if (undoBtn) undoBtn.disabled = state.historyUndo.length === 0;
+      if (redoBtn) redoBtn.disabled = state.historyRedo.length === 0;
+    }
+
+    // ============================================================
+    // 3. トースト通知・進捗モーダル・確認モーダル
+    // ============================================================
+    function notify(msg, type = "info") {
+      const box = document.getElementById("toast-box");
+      const el = document.createElement("div");
+      const colorCls =
+        type === "success"
+          ? "bg-emerald-700 text-white"
+          : type === "warning"
+          ? "bg-amber-600 text-white"
+          : type === "error"
+          ? "bg-rose-600 text-white"
+          : "bg-slate-900 text-white";
+      el.className = `toast-item px-3.5 py-2 rounded-xl shadow-lg text-xs sm:text-sm font-semibold pointer-events-auto ${colorCls}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        el.style.transition = "opacity 0.2s";
+        setTimeout(() => el.remove(), 220);
+      }, 2800);
+    }
+
+    function setProgress(visible, title = "", sub = "", cur = 0, total = 1) {
+      const modal = document.getElementById("progress-modal");
+      if (!visible) {
+        modal.classList.add("hidden");
+        return;
+      }
+      modal.classList.remove("hidden");
+      document.getElementById("progress-title").textContent = title;
+      document.getElementById("progress-sub").textContent = sub;
+      const pct = total > 0 ? Math.min(100, Math.round((cur / total) * 100)) : 0;
+      document.getElementById("progress-bar").style.width = `${pct}%`;
+      document.getElementById("progress-count").textContent = `${cur} / ${total}`;
+      document.getElementById("progress-pct").textContent = `${pct}%`;
+    }
+
+    let pendingConfirmFn = null;
+    function askConfirm({ title, desc, okText = "適用する", danger = false, onOk }) {
+      document.getElementById("confirm-title").textContent = title;
+      document.getElementById("confirm-desc").textContent = desc;
+      const okBtn = document.getElementById("confirm-ok");
+      okBtn.textContent = okText;
+      okBtn.className = danger
+        ? "px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+        : "px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer";
+      pendingConfirmFn = onOk;
+      document.getElementById("confirm-modal").classList.remove("hidden");
+    }
+
+    document.getElementById("confirm-cancel").addEventListener("click", () => {
+      document.getElementById("confirm-modal").classList.add("hidden");
+      pendingConfirmFn = null;
+    });
+    document.getElementById("confirm-ok").addEventListener("click", () => {
+      document.getElementById("confirm-modal").classList.add("hidden");
+      if (pendingConfirmFn) pendingConfirmFn();
+      pendingConfirmFn = null;
+    });
+
+    // ============================================================
+    // 4. 単体＆複数ページの「一括割り込み挿入」ロジック（余計な文字通知一切なし＋Undo/Redo対応）
+    // ============================================================
+    function isNoOpMultiInsert(sortedIndices, insertSlotIndex) {
+      if (!sortedIndices || !sortedIndices.length) return true;
+      const first = sortedIndices[0];
+      const last = sortedIndices[sortedIndices.length - 1];
+      const isContiguous = last - first + 1 === sortedIndices.length;
+      if (isContiguous && insertSlotIndex >= first && insertSlotIndex <= last + 1) {
+        return true;
+      }
+      return false;
+    }
+
+    function insertMovePagesBatch(movingIndices, insertSlotIndex) {
+      const total = state.pages.length;
+      if (!movingIndices || !movingIndices.length) return;
+      if (insertSlotIndex < 0 || insertSlotIndex > total) return;
+
+      const sorted = [...new Set(movingIndices)].filter((i) => i >= 0 && i < total).sort((a, b) => a - b);
+      if (!sorted.length) return;
+      if (isNoOpMultiInsert(sorted, insertSlotIndex)) return;
+
+      cleanupEmptyTexts();
+      pushUndoSnapshot();
+
+      const activePageId = state.pages[state.currentIndex]?.id;
+      const movingIdSet = new Set(sorted.map((i) => state.pages[i].id));
+
+      const movingPages = sorted.map((i) => state.pages[i]);
+      const remainingPages = [];
+      let adjustedInsertPos = 0;
+
+      for (let i = 0; i < total; i++) {
+        if (!movingIdSet.has(state.pages[i].id)) {
+          if (i < insertSlotIndex) {
+            adjustedInsertPos++;
+          }
+          remainingPages.push(state.pages[i]);
+        }
+      }
+
+      remainingPages.splice(adjustedInsertPos, 0, ...movingPages);
+      state.pages = remainingPages;
+
+      if (movingIdSet.has(activePageId)) {
+        const found = state.pages.findIndex((p) => p.id === activePageId);
+        state.currentIndex = found !== -1 ? found : adjustedInsertPos;
+      } else {
+        const found = state.pages.findIndex((p) => p.id === activePageId);
+        state.currentIndex = found !== -1 ? found : 0;
+      }
+
+      clearSelection();
+      refreshUI();
+      renderStage();
+    }
+
+    function togglePageMultiSelect(idx, shiftRange = false) {
+      const page = state.pages[idx];
+      if (!page) return;
+
+      if (shiftRange && state.lastAnchorPageId) {
+        const anchorIdx = state.pages.findIndex((p) => p.id === state.lastAnchorPageId);
+        if (anchorIdx !== -1) {
+          const from = Math.min(anchorIdx, idx);
+          const to = Math.max(anchorIdx, idx);
+          for (let i = from; i <= to; i++) {
+            state.selectedPageIds.add(state.pages[i].id);
+          }
+          syncMultiSelectControlsUI();
+          renderThumbnails();
+          return;
+        }
+      }
+
+      if (state.selectedPageIds.has(page.id)) {
+        state.selectedPageIds.delete(page.id);
+      } else {
+        state.selectedPageIds.add(page.id);
+        state.lastAnchorPageId = page.id;
+      }
+      syncMultiSelectControlsUI();
+      renderThumbnails();
+    }
+
+    function selectRangeBetweenIndices(idxA, idxB) {
+      const from = Math.min(idxA, idxB);
+      const to = Math.max(idxA, idxB);
+      for (let i = from; i <= to; i++) {
+        if (state.pages[i]) {
+          state.selectedPageIds.add(state.pages[i].id);
+        }
+      }
+      if (state.pages[idxB]) {
+        state.lastAnchorPageId = state.pages[idxB].id;
+      }
+      state.rangeSelectMode = false;
+      state.rangeStartIdx = null;
+      syncMultiSelectControlsUI();
+      renderThumbnails();
+    }
+
+    function clearPageMultiSelection() {
+      state.selectedPageIds.clear();
+      state.rangeSelectMode = false;
+      state.rangeStartIdx = null;
+      syncMultiSelectControlsUI();
+      renderThumbnails();
+    }
+
+    function syncMultiSelectControlsUI() {
+      const validIds = new Set(state.pages.map((p) => p.id));
+      for (const id of Array.from(state.selectedPageIds)) {
+        if (!validIds.has(id)) state.selectedPageIds.delete(id);
+      }
+
+      const count = state.selectedPageIds.size;
+      const clearBtn = document.getElementById("btn-clear-multi-sel");
+      const countLabel = document.getElementById("multi-sel-count-label");
+      const rangeBtn = document.getElementById("btn-range-mode");
+
+      if (count > 0) {
+        clearBtn.classList.remove("hidden");
+        countLabel.textContent = `${count}枚解除`;
+      } else {
+        clearBtn.classList.add("hidden");
+      }
+
+      if (state.rangeSelectMode) {
+        rangeBtn.textContent = state.rangeStartIdx === null ? "始点タップ" : "終点タップ";
+        rangeBtn.className =
+          "px-2 py-1 rounded-lg bg-indigo-600 text-white border border-indigo-600 text-[10px] sm:text-[11px] font-bold transition cursor-pointer whitespace-nowrap shadow-2xs";
+      } else {
+        rangeBtn.textContent = "範囲選択";
+        rangeBtn.className =
+          "px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-[10px] sm:text-[11px] font-semibold transition cursor-pointer whitespace-nowrap";
+      }
+    }
+
+    // ============================================================
+    // 5. ファイル読み込み ＆ サンプル謄本・公図(4枚)生成
+    // ============================================================
+    function loadImageElement(dataUrl) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = dataUrl;
+      });
+    }
+
+    async function createPageEntry(name, dataUrl, width, height) {
+      const imgEl = await loadImageElement(dataUrl);
+      return {
+        id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name,
+        srcDataUrl: dataUrl,
+        imgEl,
+        width,
+        height,
+        crop: { top: 0, right: 0, bottom: 0, left: 0 },
+        lines: [],
+        pens: [],
+        texts: []
+      };
+    }
+
+    async function importFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+
+      cleanupEmptyTexts();
+      const beforeImportSnap = state.pages.length > 0 ? captureAppSnapshot() : null;
+
+      setProgress(true, "ファイルを読み込み中...", "高画質のまま展開しています", 0, files.length);
+      let added = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setProgress(true, "ファイルを読み込み中...", `${file.name}`, i, files.length);
+        await nextTick();
+
+        try {
+          const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+          if (isPdf) {
+            const buf = await file.arrayBuffer();
+            const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            for (let p = 1; p <= pdf.numPages; p++) {
+              setProgress(true, `PDF展開中: ${file.name}`, `${p} / ${pdf.numPages} ページ`, p - 1, pdf.numPages);
+              await nextTick();
+
+              const page = await pdf.getPage(p);
+              const vp1 = page.getViewport({ scale: 1 });
+              const maxSide = Math.max(vp1.width, vp1.height);
+              const scale = Math.min(2.4, Math.min(SAFE_MAX_SIDE / maxSide, Math.max(2.1, 2100 / maxSide)));
+              const vp = page.getViewport({ scale });
+
+              const c = document.createElement("canvas");
+              c.width = Math.round(vp.width);
+              c.height = Math.round(vp.height);
+              const ctx = c.getContext("2d");
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, c.width, c.height);
+              await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+              const url = c.toDataURL("image/jpeg", 0.93);
+              const entry = await createPageEntry(`${file.name} (P.${p})`, url, c.width, c.height);
+              state.pages.push(entry);
+              added++;
+
+              c.width = 1;
+              c.height = 1;
+              page.cleanup();
+            }
+          } else if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|bmp|gif)$/i.test(file.name)) {
+            const rawUrl = await new Promise((res, rej) => {
+              const r = new FileReader();
+              r.onload = () => res(r.result);
+              r.onerror = rej;
+              r.readAsDataURL(file);
+            });
+            const rawImg = await loadImageElement(rawUrl);
+            let w = rawImg.naturalWidth || rawImg.width;
+            let h = rawImg.naturalHeight || rawImg.height;
+            if (Math.max(w, h) > SAFE_MAX_SIDE) {
+              const ratio = SAFE_MAX_SIDE / Math.max(w, h);
+              w = Math.round(w * ratio);
+              h = Math.round(h * ratio);
+            }
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(rawImg, 0, 0, w, h);
+            const url = c.toDataURL("image/jpeg", 0.93);
+            c.width = 1;
+            c.height = 1;
+
+            const entry = await createPageEntry(file.name, url, w, h);
+            state.pages.push(entry);
+            added++;
+          } else {
+            notify(`未対応の形式です: ${file.name}`, "warning");
+          }
+        } catch (err) {
+          console.error(err);
+          notify(`読み込みに失敗しました: ${file.name}`, "error");
+        }
+      }
+
+      setProgress(false);
+      if (added > 0) {
+        if (beforeImportSnap) {
+          pushUndoSnapshot(beforeImportSnap);
+        }
+        if (state.pages.length === added) state.currentIndex = 0;
+        clearSelection();
+        refreshUI();
+        renderStage();
+        notify(`${added} ページを読み込みました`, "success");
+      }
+    }
+
+    // 4枚のサンプル書類（①表題部、②甲区、③乙区、④公図）生成
+    async function loadSamplePages() {
+      cleanupEmptyTexts();
+      if (state.pages.length > 0) {
+        pushUndoSnapshot();
+      }
+      const specs = [
+        {
+          fileName: "01_土地謄本_表題部.pdf",
+          badge: "サンプル① / 4",
+          title: "全部事項証明書（土地）［表題部］",
+          no: "不動産番号 １２３４－５６７８－９０１２",
+          lot: "東京都千代田区霞が関一丁目 １０１番２",
+          cat: "宅地",
+          area: "２４８．５６ 平方メートル",
+          owner: "表題部（土地の表示・地積履歴）",
+          kind: "hyodai"
+        },
+        {
+          fileName: "02_土地謄本_権利部甲区.pdf",
+          badge: "サンプル② / 4",
+          title: "全部事項証明書（土地）［権利部・甲区］",
+          no: "所有権に関する事項（順位番号 １〜２）",
+          lot: "東京都千代田区霞が関一丁目 １０１番２",
+          cat: "所有権移転（売買）",
+          area: "受付 令和6年4月15日 第12345号",
+          owner: "サンプル不動産株式会社（持分全部）",
+          kind: "kou"
+        },
+        {
+          fileName: "03_土地謄本_権利部乙区.pdf",
+          badge: "サンプル③ / 4",
+          title: "全部事項証明書（土地）［権利部・乙区］",
+          no: "所有権以外の権利に関する事項（抵当権）",
+          lot: "東京都千代田区霞が関一丁目 １０１番２",
+          cat: "抵当権設定",
+          area: "債権額 金５，０００万円",
+          owner: "抵当権者 株式会社サンプル銀行",
+          kind: "otsu"
+        },
+        {
+          fileName: "04_法務局公図_101番2.pdf",
+          badge: "サンプル④ / 4",
+          title: "不動産登記法第14条第1項地図（公図写し）",
+          no: "縮尺 １／５００ ｜ 精度区分 甲二",
+          lot: "東京都千代田区霞が関一丁目 １０１番２ 周辺区画",
+          cat: "公図・境界確認用控え",
+          area: "北側 公道（幅員 約6.0m）接道",
+          owner: "公図写し（複数枚チェックして一括ドラッグ移動可）",
+          kind: "map"
+        }
+      ];
+
+      for (let i = 0; i < specs.length; i++) {
+        const s = specs[i];
+        const c = document.createElement("canvas");
+        c.width = 1400;
+        c.height = 1980;
+        const ctx = c.getContext("2d");
+
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(80, 90, c.width - 160, c.height - 180);
+
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(125, 140, c.width - 250, c.height - 280);
+
+        ctx.fillStyle = i === 3 ? "#dbeafe" : "#f1f5f9";
+        ctx.fillRect(920, 165, 320, 56);
+        ctx.fillStyle = i === 3 ? "#1d4ed8" : "#334155";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText(s.badge, 945, 202);
+
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "bold 36px sans-serif";
+        ctx.fillText(s.title, 165, 220);
+        ctx.font = "23px sans-serif";
+        ctx.fillStyle = "#475569";
+        ctx.fillText(s.no, 165, 262);
+
+        const rows = [
+          ["所 在 ・ 地 番", s.lot],
+          ["区 分 / 種 別", s.cat],
+          ["地積 / 記載事項", s.area],
+          ["名義人 / メモ", s.owner]
+        ];
+        let y = 300;
+        rows.forEach(([k, v]) => {
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(165, y, c.width - 330, 108);
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillRect(166, y + 1, 255, 106);
+          ctx.beginPath();
+          ctx.moveTo(421, y);
+          ctx.lineTo(421, y + 108);
+          ctx.stroke();
+
+          ctx.fillStyle = "#334155";
+          ctx.font = "bold 24px sans-serif";
+          ctx.fillText(k, 188, y + 62);
+
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "25px sans-serif";
+          ctx.fillText(v, 448, y + 62);
+          y += 108;
+        });
+
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(165, 780, c.width - 330, 820);
+
+        if (s.kind !== "map") {
+          ctx.fillStyle = "#f1f5f9";
+          ctx.fillRect(166, 781, c.width - 332, 66);
+          ctx.fillStyle = "#0f172a";
+          ctx.font = "bold 26px sans-serif";
+          ctx.fillText(`【 登記記録明細（${s.fileName}） 】`, 190, 824);
+
+          ctx.font = "25px sans-serif";
+          ctx.fillStyle = "#1e293b";
+          if (s.kind === "hyodai") {
+            ctx.fillText("① 昭和52年4月1日 土地分筆登記により 101番1 から分筆", 195, 920);
+            ctx.fillText("② 平成18年10月12日 地積更正登記（実測 248.56㎡）", 195, 990);
+            ctx.fillText("③ 境界標：北西・北東・南東・南西の4箇所コンクリート杭確認済", 195, 1060);
+          } else if (s.kind === "kou") {
+            ctx.fillText("１番 ｜ 所有権保存 ｜ 平成24年3月10日 受付第9876号", 195, 920);
+            ctx.fillText("２番 ｜ 所有権移転 ｜ 令和6年4月15日 受付第12345号 ｜ 原因 売買", 195, 990);
+            ctx.fillText("     ｜ 所有者 東京都千代田区丸の内一丁目1番1号 サンプル不動産株式会社", 195, 1050);
+          } else {
+            ctx.fillText("１番 ｜ 抵当権設定 ｜ 令和6年4月15日 受付第12346号", 195, 920);
+            ctx.fillText("     ｜ 債権額 金5,000万円 ｜ 利息 年1.45% ｜ 損害金 年14.0%", 195, 990);
+            ctx.fillText("     ｜ 債務者 サンプル不動産株式会社 ｜ 抵当権者 株式会社サンプル銀行", 195, 1050);
+          }
+        } else {
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillRect(167, 782, c.width - 334, 130);
+          ctx.fillStyle = "#475569";
+          ctx.font = "bold 28px sans-serif";
+          ctx.fillText("公 道 （幅員 6.0m）", 560, 858);
+
+          ctx.strokeStyle = "#334155";
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(167, 912, 310, 460);
+          ctx.strokeRect(477, 912, 446, 460);
+          ctx.strokeRect(923, 912, 310, 460);
+
+          ctx.fillStyle = "#1d4ed8";
+          ctx.font = "bold 38px sans-serif";
+          ctx.fillText("１０１番２", 605, 1155);
+          ctx.font = "28px sans-serif";
+          ctx.fillStyle = "#64748b";
+          ctx.fillText("１０１番１", 250, 1155);
+          ctx.fillText("１０１番３", 1005, 1155);
+        }
+
+        const url = c.toDataURL("image/jpeg", 0.92);
+        const entry = await createPageEntry(s.fileName, url, c.width, c.height);
+        state.pages.push(entry);
+        c.width = 1;
+        c.height = 1;
+      }
+
+      state.currentIndex = 0;
+      state.zoom = 1.0;
+      clearSelection();
+      refreshUI();
+      renderStage();
+      notify("サンプル謄本・公図（4枚）を読み込みました", "success");
+    }
+
+    // ============================================================
+    // 6. UI同期・ズーム制御・複数選択＆一括ドラッグサムネイル描画
+    // ============================================================
+    function clearSelection() {
+      state.selectedLineId = null;
+      state.selectedPenId = null;
+      state.selectedTextId = null;
+      updateDeleteSelectedButton();
+    }
+
+    function cleanupEmptyTexts() {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      page.texts = page.texts.filter((t) => (t.text || "").trim().length > 0);
+      if (state.selectedTextId && !page.texts.some((t) => t.id === state.selectedTextId)) {
+        state.selectedTextId = null;
+      }
+    }
+
+    function setZoomLevel(nextZoom, preserveCenter = true) {
+      const clamped = Math.max(0.5, Math.min(3.5, Math.round(nextZoom * 100) / 100));
+      const scrollEl = document.getElementById("stage-scroll");
+
+      let ratioX = 0.5;
+      let ratioY = 0.5;
+      if (preserveCenter && scrollEl.scrollWidth > 0 && scrollEl.scrollHeight > 0) {
+        ratioX = (scrollEl.scrollLeft + scrollEl.clientWidth / 2) / scrollEl.scrollWidth;
+        ratioY = (scrollEl.scrollTop + scrollEl.clientHeight / 2) / scrollEl.scrollHeight;
+      }
+
+      state.zoom = clamped;
+      document.getElementById("btn-zoom-reset").textContent = `${Math.round(state.zoom * 100)}%`;
+
+      renderStage();
+
+      if (preserveCenter && clamped > 1.01) {
+        scrollEl.scrollLeft = Math.max(0, ratioX * scrollEl.scrollWidth - scrollEl.clientWidth / 2);
+        scrollEl.scrollTop = Math.max(0, ratioY * scrollEl.scrollHeight - scrollEl.clientHeight / 2);
+      } else if (clamped === 1.0) {
+        scrollEl.scrollLeft = 0;
+        scrollEl.scrollTop = 0;
+      }
+    }
+
+    function refreshUI() {
+      const total = state.pages.length;
+      const hasPages = total > 0;
+
+      document.getElementById("empty-view").classList.toggle("hidden", hasPages);
+      document.getElementById("stage-view").classList.toggle("hidden", !hasPages);
+      document.getElementById("toolbars-container").classList.toggle("hidden", !hasPages);
+      document.getElementById("bottom-bar").classList.toggle("hidden", !hasPages);
+
+      document.getElementById("btn-batch-print").disabled = !hasPages;
+      document.getElementById("btn-export-pdf").disabled = !hasPages;
+
+      syncUndoRedoButtonsUI();
+
+      if (!hasPages) {
+        document.getElementById("header-status").textContent = "ファイル未選択（外部送信なし）";
+        syncMultiSelectControlsUI();
+        return;
+      }
+
+      if (state.currentIndex >= total) state.currentIndex = total - 1;
+      if (state.currentIndex < 0) state.currentIndex = 0;
+
+      const curPage = state.pages[state.currentIndex];
+      document.getElementById("header-status").textContent = `${state.currentIndex + 1} / ${total} ページ（${curPage.name}）`;
+      document.getElementById("page-badge").textContent = `${state.currentIndex + 1} / ${total} ページ`;
+      document.getElementById("btn-zoom-reset").textContent = `${Math.round(state.zoom * 100)}%`;
+
+      document.getElementById("btn-prev-fixed").disabled = state.currentIndex === 0;
+      document.getElementById("btn-next-fixed").disabled = state.currentIndex === total - 1;
+
+      syncToolTabsUI();
+      syncSubToolbarUI();
+      syncMultiSelectControlsUI();
+      renderThumbnails();
+    }
+
+    function syncToolTabsUI() {
+      document.querySelectorAll(".tool-tab").forEach((btn) => {
+        const active = btn.dataset.tool === state.tool;
+        const isMobileGrid = btn.parentElement.classList.contains("grid");
+        if (isMobileGrid) {
+          btn.className = active
+            ? "tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-blue-600 text-white text-[10px] font-bold shadow-xs"
+            : "tool-tab py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 bg-slate-50 text-slate-700 border border-slate-200 text-[10px] font-semibold";
+        } else {
+          btn.className = active
+            ? "tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-white text-blue-700 shadow-xs cursor-pointer"
+            : "tool-tab px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 cursor-pointer";
+        }
+      });
+    }
+
+    function syncSubToolbarUI() {
+      const page = state.pages[state.currentIndex];
+      const selLine = page && state.selectedLineId ? page.lines.find((l) => l.id === state.selectedLineId) : null;
+      const selPen = page && state.selectedPenId ? page.pens.find((p) => p.id === state.selectedPenId) : null;
+      const selStroke = selLine || selPen;
+      const selText = page && state.selectedTextId ? page.texts.find((t) => t.id === state.selectedTextId) : null;
+
+      const subCrop = document.getElementById("subbar-crop");
+      const subStyle = document.getElementById("subbar-style");
+      const lineGrp = document.getElementById("ctrl-line-group");
+      const textGrp = document.getElementById("ctrl-text-group");
+
+      subCrop.classList.add("hidden");
+      subCrop.classList.remove("flex");
+      subStyle.classList.add("hidden");
+      subStyle.classList.remove("flex");
+      lineGrp.classList.add("hidden");
+      lineGrp.classList.remove("flex");
+      textGrp.classList.add("hidden");
+      textGrp.classList.remove("flex");
+
+      if (state.tool === "crop") {
+        subCrop.classList.remove("hidden");
+        subCrop.classList.add("flex");
+      } else if (state.tool === "line" || state.tool === "pen" || (state.tool === "select" && selStroke)) {
+        subStyle.classList.remove("hidden");
+        subStyle.classList.add("flex");
+        lineGrp.classList.remove("hidden");
+        lineGrp.classList.add("flex");
+      } else if (state.tool === "text" || (state.tool === "select" && selText)) {
+        subStyle.classList.remove("hidden");
+        subStyle.classList.add("flex");
+        textGrp.classList.remove("hidden");
+        textGrp.classList.add("flex");
+      }
+
+      const activeColor = selStroke ? selStroke.color : selText ? selText.color : state.color;
+      document.querySelectorAll(".color-swatch").forEach((b) => {
+        const on = b.dataset.color === activeColor;
+        b.classList.toggle("ring-2", on);
+        b.classList.toggle("ring-offset-1", on);
+        b.classList.toggle("ring-blue-600", on);
+      });
+
+      const activeOpacity = selStroke ? selStroke.opacity : state.opacity;
+      document.querySelectorAll(".opacity-opt").forEach((b) => {
+        const on = Math.abs(parseFloat(b.dataset.opacity) - activeOpacity) < 0.05;
+        b.className = on
+          ? "opacity-opt px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-blue-700 shadow-2xs cursor-pointer"
+          : "opacity-opt px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 cursor-pointer";
+      });
+
+      const activeWidth = selStroke ? selStroke.widthRatio : state.widthRatio;
+      document.querySelectorAll(".width-opt").forEach((b) => {
+        const on = Math.abs(parseFloat(b.dataset.width) - activeWidth) < 0.001;
+        b.className = on
+          ? "width-opt px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-blue-700 shadow-2xs cursor-pointer"
+          : "width-opt px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 cursor-pointer";
+      });
+
+      const activeFontUI = selText ? Math.round(selText.sizeRatio * 1000) : state.fontSizeUI;
+      document.getElementById("slider-font-size").value = String(activeFontUI);
+      document.getElementById("label-font-size").textContent = String(activeFontUI);
+
+      const isBgWhite = selText ? Boolean(selText.bgWhite) : state.textBgWhite;
+      const bgBtn = document.getElementById("btn-text-bg");
+      bgBtn.textContent = isBgWhite ? "背景白: ON" : "背景白: OFF";
+      bgBtn.className = isBgWhite
+        ? "px-2 py-1 rounded-xl bg-blue-600 text-white border border-blue-600 text-[11px] font-bold shadow-2xs transition cursor-pointer"
+        : "px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 text-[11px] font-semibold transition cursor-pointer";
+
+      updateDeleteSelectedButton();
+
+      const canvas = document.getElementById("main-canvas");
+      if (state.tool === "select") {
+        canvas.style.cursor = state.zoom > 1.01 ? "grab" : "default";
+      } else {
+        canvas.style.cursor = state.tool === "text" ? "text" : "crosshair";
+      }
+    }
+
+    function updateDeleteSelectedButton() {
+      const btn = document.getElementById("btn-delete-selected");
+      const hasSel = Boolean(state.selectedLineId || state.selectedPenId || state.selectedTextId);
+      btn.classList.toggle("hidden", !hasSel);
+      btn.classList.toggle("flex", hasSel);
+    }
+
+    // ============================================================
+    // 下部サムネイル一覧（複数選択・範囲選択・青い挿入ラインのみの直感ドラッグ移動）
+    // ============================================================
+    function createGapSlotEl(slotIdx) {
+      const slot = document.createElement("div");
+      slot.dataset.insertSlot = String(slotIdx);
+      slot.className = "thumb-gap-slot shrink-0 w-2.5 sm:w-3 h-15 flex items-center justify-center transition-all";
+      const line = document.createElement("div");
+      line.className = "insert-gap-indicator hidden";
+      slot.appendChild(line);
+      return slot;
+    }
+
+    function highlightInsertGapSlot(slotIdx) {
+      state.thumbInsertSlotIdx = slotIdx;
+      const strip = document.getElementById("thumb-strip");
+      strip.querySelectorAll(".thumb-gap-slot").forEach((el) => {
+        const s = parseInt(el.dataset.insertSlot, 10);
+        const indicator = el.firstElementChild;
+        const isNoOp =
+          state.thumbDraggingIndices !== null &&
+          isNoOpMultiInsert(state.thumbDraggingIndices, s);
+        const show = slotIdx !== null && s === slotIdx && !isNoOp;
+        if (show) {
+          el.classList.add("w-5", "sm:w-6");
+          el.classList.remove("w-2.5", "sm:w-3");
+          indicator.classList.remove("hidden");
+        } else {
+          el.classList.remove("w-5", "sm:w-6");
+          el.classList.add("w-2.5", "sm:w-3");
+          indicator.classList.add("hidden");
+        }
+      });
+    }
+
+    function computeInsertSlotFromClientX(clientX) {
+      const strip = document.getElementById("thumb-strip");
+      const cards = Array.from(strip.querySelectorAll(".thumb-page-card"));
+      if (!cards.length) return 0;
+
+      for (let i = 0; i < cards.length; i++) {
+        const rect = cards[i].getBoundingClientRect();
+        const midX = rect.left + rect.width / 2;
+        if (clientX < midX) {
+          return i;
+        }
+      }
+      return cards.length;
+    }
+
+    function renderThumbnails() {
+      const strip = document.getElementById("thumb-strip");
+      strip.innerHTML = "";
+
+      if (!state.pages.length) return;
+
+      strip.appendChild(createGapSlotEl(0));
+
+      state.pages.forEach((p, idx) => {
+        const active = idx === state.currentIndex;
+        const isMultiSelected = state.selectedPageIds.has(p.id);
+        const isRangeStart = state.rangeSelectMode && state.rangeStartIdx === idx;
+        const cropped = p.crop.top > 0.002 || p.crop.right > 0.002 || p.crop.bottom > 0.002 || p.crop.left > 0.002;
+
+        let borderCls = "border-slate-200 bg-white hover:border-slate-300";
+        if (isRangeStart) {
+          borderCls = "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/35";
+        } else if (isMultiSelected && active) {
+          borderCls = "border-blue-600 bg-blue-100/80 ring-2 ring-blue-600/40";
+        } else if (isMultiSelected) {
+          borderCls = "border-blue-500 bg-blue-50/90 ring-2 ring-blue-500/25";
+        } else if (active) {
+          borderCls = "border-slate-800 bg-slate-100 ring-2 ring-slate-800/20";
+        }
+
+        const card = document.createElement("div");
+        card.dataset.pageIdx = String(idx);
+        card.className = `thumb-page-card shrink-0 relative w-13 h-15 sm:w-15 sm:h-17 rounded-xl border transition flex flex-col items-center justify-between p-1 cursor-grab active:cursor-grabbing select-none touch-none-el ${borderCls}`;
+
+        card.innerHTML = `
+          <div class="w-full h-9 sm:h-10 bg-slate-50 rounded overflow-hidden flex items-center justify-center pointer-events-none">
+            <img src="${p.srcDataUrl}" alt="P.${idx + 1}" class="max-w-full max-h-full object-contain" />
+          </div>
+          <span class="text-[10px] font-bold pointer-events-none ${
+            isMultiSelected ? "text-blue-700" : active ? "text-slate-900" : "text-slate-600"
+          }">${idx + 1}</span>
+          ${cropped ? '<span class="absolute bottom-1 left-1 w-1.5 h-1.5 rounded-full bg-indigo-500 pointer-events-none"></span>' : ""}
+        `;
+
+        // 左上：複数選択チェック丸ボタン
+        const chkBtn = document.createElement("button");
+        chkBtn.type = "button";
+        chkBtn.title = "タップで複数選択（Shift+クリックで範囲選択）";
+        chkBtn.className = isMultiSelected
+          ? "absolute -top-1.5 -left-1.5 w-4.5 h-4.5 rounded-full bg-blue-600 text-white border border-white shadow-xs flex items-center justify-center cursor-pointer z-10"
+          : "absolute -top-1.5 -left-1.5 w-4.5 h-4.5 rounded-full bg-white/95 hover:bg-blue-50 text-transparent border border-slate-300 hover:border-blue-500 shadow-2xs flex items-center justify-center cursor-pointer z-10";
+        chkBtn.style.width = "18px";
+        chkBtn.style.height = "18px";
+        chkBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+        chkBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+        chkBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (state.rangeSelectMode) {
+            if (state.rangeStartIdx === null) {
+              state.rangeStartIdx = idx;
+              state.selectedPageIds.add(p.id);
+              syncMultiSelectControlsUI();
+              renderThumbnails();
+            } else {
+              selectRangeBetweenIndices(state.rangeStartIdx, idx);
+            }
+            return;
+          }
+          togglePageMultiSelect(idx, e.shiftKey);
+        });
+        card.appendChild(chkBtn);
+
+        // 右上：コンパクトな削除「×」ボタン（Undo/Redo対応）
+        const del = document.createElement("button");
+        del.type = "button";
+        del.title = "このページを削除";
+        del.className =
+          "absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-700/85 hover:bg-rose-600 text-white text-[10px] font-bold shadow-xs flex items-center justify-center cursor-pointer z-10";
+        del.textContent = "×";
+        del.addEventListener("pointerdown", (e) => e.stopPropagation());
+        del.addEventListener("click", (e) => {
+          e.stopPropagation();
+          askConfirm({
+            title: "ページの削除",
+            desc: `${idx + 1} ページ目を削除しますか？`,
+            okText: "削除する",
+            danger: true,
+            onOk: () => {
+              cleanupEmptyTexts();
+              pushUndoSnapshot();
+              state.selectedPageIds.delete(p.id);
+              state.pages.splice(idx, 1);
+              clearSelection();
+              if (state.currentIndex >= state.pages.length) {
+                state.currentIndex = Math.max(0, state.pages.length - 1);
+              } else if (idx < state.currentIndex) {
+                state.currentIndex = Math.max(0, state.currentIndex - 1);
+              }
+              refreshUI();
+              if (state.pages.length) renderStage();
+            }
+          });
+        });
+        card.appendChild(del);
+
+        bindThumbnailBatchInsertDrag(card, idx, p);
+
+        strip.appendChild(card);
+        strip.appendChild(createGapSlotEl(idx + 1));
+
+        if (active && state.thumbDraggingIndices === null) {
+          card.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+        }
+      });
+    }
+
+    function bindThumbnailBatchInsertDrag(card, idx, pageObj) {
+      let startX = 0;
+      let startY = 0;
+      let dragging = false;
+      let autoScrollTimer = null;
+      const ghost = document.getElementById("thumb-drag-ghost");
+      const ghostImg = document.getElementById("ghost-thumb-img");
+      const ghostBg1 = document.getElementById("ghost-stack-bg1");
+      const ghostBg2 = document.getElementById("ghost-stack-bg2");
+      const ghostBadge = document.getElementById("ghost-count-badge");
+      const strip = document.getElementById("thumb-strip");
+
+      const stopAutoScroll = () => {
+        if (autoScrollTimer) {
+          clearInterval(autoScrollTimer);
+          autoScrollTimer = null;
+        }
+      };
+
+      const onPointerDown = (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        startX = e.clientX;
+        startY = e.clientY;
+        dragging = false;
+
+        const onPointerMove = (ev) => {
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+
+          if (!dragging && Math.hypot(dx, dy) > 7) {
+            dragging = true;
+
+            let movingIndices = [];
+            if (state.selectedPageIds.has(pageObj.id) && state.selectedPageIds.size >= 2) {
+              state.pages.forEach((pg, pIdx) => {
+                if (state.selectedPageIds.has(pg.id)) movingIndices.push(pIdx);
+              });
+            } else {
+              movingIndices = [idx];
+            }
+            state.thumbDraggingIndices = movingIndices;
+
+            const allCards = strip.querySelectorAll(".thumb-page-card");
+            movingIndices.forEach((mIdx) => {
+              if (allCards[mIdx]) allCards[mIdx].classList.add("thumb-card-dragging");
+            });
+
+            ghostImg.src = pageObj.srcDataUrl;
+            const cnt = movingIndices.length;
+            ghostBg1.classList.toggle("hidden", cnt < 2);
+            ghostBg2.classList.toggle("hidden", cnt < 3);
+            if (cnt >= 2) {
+              ghostBadge.textContent = String(cnt);
+              ghostBadge.classList.remove("hidden");
+              ghostBadge.classList.add("flex");
+            } else {
+              ghostBadge.classList.add("hidden");
+              ghostBadge.classList.remove("flex");
+            }
+            ghost.classList.remove("hidden");
+          }
+
+          if (dragging) {
+            if (ev.cancelable) ev.preventDefault();
+
+            const stripRect = strip.getBoundingClientRect();
+            stopAutoScroll();
+            if (ev.clientX < stripRect.left + 44) {
+              autoScrollTimer = setInterval(() => {
+                strip.scrollLeft -= 14;
+              }, 24);
+            } else if (ev.clientX > stripRect.right - 44) {
+              autoScrollTimer = setInterval(() => {
+                strip.scrollLeft += 14;
+              }, 24);
+            }
+
+            const slot = computeInsertSlotFromClientX(ev.clientX);
+            highlightInsertGapSlot(slot);
+
+            ghost.style.left = `${ev.clientX}px`;
+            ghost.style.top = `${Math.max(54, ev.clientY - 10)}px`;
+          }
+        };
+
+        const onPointerUp = (upEv) => {
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("pointerup", onPointerUp);
+          window.removeEventListener("pointercancel", onPointerUp);
+          stopAutoScroll();
+          ghost.classList.add("hidden");
+
+          strip.querySelectorAll(".thumb-page-card").forEach((cEl) => {
+            cEl.classList.remove("thumb-card-dragging");
+          });
+
+          if (dragging) {
+            const targetSlot = state.thumbInsertSlotIdx;
+            const moving = state.thumbDraggingIndices;
+            state.thumbDraggingIndices = null;
+            highlightInsertGapSlot(null);
+            if (targetSlot !== null && moving && moving.length) {
+              insertMovePagesBatch(moving, targetSlot);
+            }
+          } else {
+            if (state.rangeSelectMode) {
+              if (state.rangeStartIdx === null) {
+                state.rangeStartIdx = idx;
+                state.selectedPageIds.add(pageObj.id);
+                syncMultiSelectControlsUI();
+                renderThumbnails();
+              } else {
+                selectRangeBetweenIndices(state.rangeStartIdx, idx);
+              }
+              return;
+            }
+
+            if (upEv && upEv.shiftKey) {
+              if (!state.lastAnchorPageId && state.pages[state.currentIndex]) {
+                state.lastAnchorPageId = state.pages[state.currentIndex].id;
+              }
+              togglePageMultiSelect(idx, true);
+              return;
+            }
+            if (upEv && (upEv.ctrlKey || upEv.metaKey)) {
+              togglePageMultiSelect(idx, false);
+              return;
+            }
+
+            state.lastAnchorPageId = pageObj.id;
+            switchPage(idx);
+          }
+        };
+
+        window.addEventListener("pointermove", onPointerMove, { passive: false });
+        window.addEventListener("pointerup", onPointerUp);
+        window.addEventListener("pointercancel", onPointerUp);
+      };
+
+      card.addEventListener("pointerdown", onPointerDown);
+    }
+
+    function switchPage(idx) {
+      if (idx < 0 || idx >= state.pages.length) return;
+      cleanupEmptyTexts();
+      clearSelection();
+      state.currentIndex = idx;
+      refreshUI();
+      renderStage();
+    }
+
+    // ============================================================
+    // 7. メインステージ描画（フリー線の見やすい選択バウンディング枠＆ハイライト対応）
+    // ============================================================
+    function renderStage() {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      renderCanvas(page);
+      renderOverlay(page);
+    }
+
+    function renderCanvas(page) {
+      const scrollEl = document.getElementById("stage-scroll");
+      const holder = document.getElementById("canvas-holder");
+      const canvas = document.getElementById("main-canvas");
+      const ctx = canvas.getContext("2d");
+
+      const isCrop = state.tool === "crop";
+      const vLeft = isCrop ? 0 : page.crop.left;
+      const vTop = isCrop ? 0 : page.crop.top;
+      const vW = isCrop ? 1 : Math.max(0.05, 1 - page.crop.left - page.crop.right);
+      const vH = isCrop ? 1 : Math.max(0.05, 1 - page.crop.top - page.crop.bottom);
+
+      const srcW = page.width * vW;
+      const srcH = page.height * vH;
+
+      const availW = Math.max(180, scrollEl.clientWidth - 76);
+      const availH = Math.max(180, scrollEl.clientHeight - 54);
+      const fitScale = Math.min(availW / srcW, availH / srcH, 1);
+
+      const baseFitW = Math.max(110, Math.round(srcW * fitScale));
+      const baseFitH = Math.max(110, Math.round(srcH * fitScale));
+
+      const dispW = Math.max(90, Math.round(baseFitW * state.zoom));
+      const dispH = Math.max(90, Math.round(baseFitH * state.zoom));
+
+      state.view = { baseFitW, baseFitH, dispW, dispH, vLeft, vTop, vW, vH };
+
+      holder.style.width = `${dispW}px`;
+      holder.style.height = `${dispH}px`;
+
+      const rawDpr = window.devicePixelRatio || 1;
+      const maxSafeDpr = Math.min(2, 3000 / Math.max(dispW, dispH));
+      const dpr = Math.max(1, Math.min(rawDpr, maxSafeDpr));
+
+      canvas.width = Math.round(dispW * dpr);
+      canvas.height = Math.round(dispH * dpr);
+      canvas.style.width = `${dispW}px`;
+      canvas.style.height = `${dispH}px`;
+
+      ctx.save();
+      ctx.scale(canvas.width / dispW, canvas.height / dispH);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, dispW, dispH);
+      ctx.drawImage(page.imgEl, page.width * vLeft, page.height * vTop, srcW, srcH, 0, 0, dispW, dispH);
+
+      const fullW = dispW / vW;
+      const fullH = dispH / vH;
+      ctx.save();
+      ctx.translate(-vLeft * fullW, -vTop * fullH);
+
+      drawPens(ctx, page.pens, fullW, fullH, state.selectedPenId);
+      if (state.activePenObj) drawPens(ctx, [state.activePenObj], fullW, fullH, null);
+
+      drawLines(ctx, page.lines, fullW, fullH, state.selectedLineId);
+      if (state.activeLineObj) drawLines(ctx, [state.activeLineObj], fullW, fullH, null);
+
+      ctx.restore();
+
+      if (isCrop) {
+        const cx = page.crop.left * dispW;
+        const cy = page.crop.top * dispH;
+        const cw = (1 - page.crop.left - page.crop.right) * dispW;
+        const ch = (1 - page.crop.top - page.crop.bottom) * dispH;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.52)";
+        ctx.fillRect(0, 0, dispW, cy);
+        ctx.fillRect(0, cy + ch, dispW, dispH - (cy + ch));
+        ctx.fillRect(0, cy, cx, ch);
+        ctx.fillRect(cx + cw, cy, dispW - (cx + cw), ch);
+
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx, cy, cw, ch);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + cw / 3, cy); ctx.lineTo(cx + cw / 3, cy + ch);
+        ctx.moveTo(cx + (cw * 2) / 3, cy); ctx.lineTo(cx + (cw * 2) / 3, cy + ch);
+        ctx.moveTo(cx, cy + ch / 3); ctx.lineTo(cx + cw, cy + ch / 3);
+        ctx.moveTo(cx, cy + (ch * 2) / 3); ctx.lineTo(cx + cw, cy + (ch * 2) / 3);
+        ctx.stroke();
+
+        getCropHandles(page.crop, dispW, dispH).forEach((h) => {
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "#2563eb";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+      }
+
+      ctx.restore();
+    }
+
+    function getPenBoundsPx(pen, fullW, fullH) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      (pen.points || []).forEach((pt) => {
+        const x = pt.x * fullW;
+        const y = pt.y * fullH;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      });
+      if (!isFinite(minX)) return null;
+      return { minX, minY, maxX, maxY };
+    }
+
+    function drawPens(ctx, pens, fullW, fullH, selectedPenId) {
+      const base = Math.min(fullW, fullH);
+      pens.forEach((st) => {
+        if (!st.points || !st.points.length) return;
+        const lw = Math.max(1.5, (st.widthRatio || 0.011) * base);
+        const isSelected = Boolean(selectedPenId && st.id === selectedPenId);
+
+        // ★選択中のフリー線：背面に淡い青のハロー（光彩）と破線バウンディング枠を描画して一目で選択状態が分かるようにする
+        if (isSelected) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(37, 99, 235, 0.28)";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = lw + 8;
+          ctx.beginPath();
+          st.points.forEach((pt, idx) => {
+            const x = pt.x * fullW;
+            const y = pt.y * fullH;
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          if (st.points.length === 1) {
+            ctx.lineTo(st.points[0].x * fullW + 0.5, st.points[0].y * fullH + 0.5);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.globalAlpha = st.opacity ?? 0.95;
+        ctx.strokeStyle = st.color || "#1e293b";
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        st.points.forEach((pt, idx) => {
+          const x = pt.x * fullW;
+          const y = pt.y * fullH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        if (st.points.length === 1) {
+          ctx.lineTo(st.points[0].x * fullW + 0.5, st.points[0].y * fullH + 0.5);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        if (isSelected) {
+          const b = getPenBoundsPx(st, fullW, fullH);
+          if (b) {
+            const pad = Math.max(6, lw * 0.6 + 4);
+            ctx.save();
+            ctx.strokeStyle = "#2563eb";
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([5, 3]);
+            ctx.strokeRect(
+              b.minX - pad,
+              b.minY - pad,
+              Math.max(12, b.maxX - b.minX + pad * 2),
+              Math.max(12, b.maxY - b.minY + pad * 2)
+            );
+            ctx.restore();
+          }
+        }
+      });
+    }
+
+    function drawLines(ctx, lines, fullW, fullH, selectedId) {
+      const base = Math.min(fullW, fullH);
+      lines.forEach((ln) => {
+        const x1 = ln.x1 * fullW;
+        const y1 = ln.y1 * fullH;
+        const x2 = ln.x2 * fullW;
+        const y2 = ln.y2 * fullH;
+        const lw = Math.max(1.5, (ln.widthRatio || 0.011) * base);
+
+        ctx.save();
+        ctx.globalAlpha = ln.opacity ?? 0.95;
+        ctx.strokeStyle = ln.color || "#1e293b";
+        ctx.lineCap = "round";
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+
+        if (selectedId && ln.id === selectedId) {
+          ctx.save();
+          ctx.strokeStyle = "#2563eb";
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          [
+            { x: x1, y: y1 },
+            { x: x2, y: y2 }
+          ].forEach((pt) => {
+            ctx.fillStyle = "#ffffff";
+            ctx.strokeStyle = "#2563eb";
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+      });
+    }
+
+    function getCropHandles(crop, w, h) {
+      const x1 = crop.left * w;
+      const y1 = crop.top * h;
+      const x2 = (1 - crop.right) * w;
+      const y2 = (1 - crop.bottom) * h;
+      const xm = (x1 + x2) / 2;
+      const ym = (y1 + y2) / 2;
+      return [
+        { id: "tl", x: x1, y: y1 },
+        { id: "tr", x: x2, y: y1 },
+        { id: "bl", x: x1, y: y2 },
+        { id: "br", x: x2, y: y2 },
+        { id: "t", x: xm, y: y1 },
+        { id: "b", x: xm, y: y2 },
+        { id: "l", x: x1, y: ym },
+        { id: "r", x: x2, y: ym }
+      ];
+    }
+
+    // ============================================================
+    // 8. オーバーレイ描画（フリー線右上×ボタン ＆ テキスト拡大縮小の中間スピード化）
+    // ============================================================
+    function renderOverlay(page) {
+      const overlay = document.getElementById("overlay-layer");
+      overlay.innerHTML = "";
+
+      const { dispW, dispH, vLeft, vTop, vW, vH } = state.view;
+      const fullW = dispW / vW;
+      const fullH = dispH / vH;
+      const base = Math.min(fullW, fullH);
+
+      const canInteractItems = state.tool === "text" || state.tool === "select";
+      overlay.style.pointerEvents = state.tool === "text" ? "auto" : "none";
+
+      // ① 選択中の直線・フリー線のコンパクトで見やすい外付け削除「×」ボタン
+      if ((state.selectedLineId || state.selectedPenId) && state.tool !== "crop") {
+        if (state.selectedLineId) {
+          const ln = page.lines.find((l) => l.id === state.selectedLineId);
+          if (ln) {
+            const x1 = (ln.x1 - vLeft) * fullW;
+            const y1 = (ln.y1 - vTop) * fullH;
+            const x2 = (ln.x2 - vLeft) * fullW;
+            const y2 = (ln.y2 - vTop) * fullH;
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+
+            const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+            let nx = -(y2 - y1) / len;
+            let ny = (x2 - x1) / len;
+            if (ny > 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+
+            const hitWrap = document.createElement("div");
+            hitWrap.className = "compact-ctrl-hit pointer-events-auto";
+            hitWrap.style.left = `${Math.max(2, Math.min(dispW - 26, mx + nx * 20 - 13))}px`;
+            hitWrap.style.top = `${Math.max(2, Math.min(dispH - 26, my + ny * 20 - 13))}px`;
+            hitWrap.title = "この直線を削除";
+            hitWrap.innerHTML = `<span class="w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] leading-none font-bold shadow-md border border-white flex items-center justify-center">×</span>`;
+
+            const removeLine = (e) => {
+              e.stopPropagation();
+              if (e.cancelable) e.preventDefault();
+              pushUndoSnapshot();
+              page.lines = page.lines.filter((l) => l.id !== ln.id);
+              state.selectedLineId = null;
+              syncSubToolbarUI();
+              renderStage();
+            };
+            hitWrap.addEventListener("mousedown", removeLine);
+            hitWrap.addEventListener("touchstart", removeLine, { passive: false });
+            overlay.appendChild(hitWrap);
+          }
+        } else if (state.selectedPenId) {
+          // ★選択されたフリー線：バウンディング枠の右上角すぐ外側に押しやすいコンパクト「×」ボタンを浮かせて配置
+          const pen = page.pens.find((p) => p.id === state.selectedPenId);
+          if (pen && pen.points.length) {
+            const b = getPenBoundsPx(pen, fullW, fullH);
+            const lw = Math.max(1.5, (pen.widthRatio || 0.011) * base);
+            const pad = Math.max(6, lw * 0.6 + 4);
+
+            const anchorX = b ? b.maxX - vLeft * fullW + pad : (pen.points[0].x - vLeft) * fullW;
+            const anchorY = b ? b.minY - vTop * fullH - pad : (pen.points[0].y - vTop) * fullH;
+
+            const hitWrap = document.createElement("div");
+            hitWrap.className = "compact-ctrl-hit pointer-events-auto";
+            hitWrap.style.left = `${Math.max(2, Math.min(dispW - 26, anchorX - 11))}px`;
+            hitWrap.style.top = `${Math.max(2, Math.min(dispH - 26, anchorY - 15))}px`;
+            hitWrap.title = "このフリー線を削除";
+            hitWrap.innerHTML = `<span class="w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] leading-none font-bold shadow-md border border-white flex items-center justify-center">×</span>`;
+
+            const removePen = (e) => {
+              e.stopPropagation();
+              if (e.cancelable) e.preventDefault();
+              pushUndoSnapshot();
+              page.pens = page.pens.filter((p) => p.id !== pen.id);
+              state.selectedPenId = null;
+              syncSubToolbarUI();
+              renderStage();
+            };
+            hitWrap.addEventListener("mousedown", removePen);
+            hitWrap.addEventListener("touchstart", removePen, { passive: false });
+            overlay.appendChild(hitWrap);
+          }
+        }
+      }
+
+      // ② 直接入力テキスト要素
+      page.texts.forEach((item) => {
+        if (state.tool !== "crop") {
+          if (
+            item.x > vLeft + vW + 0.03 ||
+            item.y > vTop + vH + 0.03 ||
+            item.x < vLeft - 0.35 ||
+            item.y < vTop - 0.25
+          ) {
+            return;
+          }
+        }
+
+        const isSel = state.selectedTextId === item.id && (state.tool === "text" || state.tool === "select");
+        const leftPx = (item.x - vLeft) * fullW;
+        const topPx = (item.y - vTop) * fullH;
+        const targetVisualPx = Math.max(8, item.sizeRatio * base);
+        const scaleFactor = targetVisualPx / 16;
+
+        const node = document.createElement("div");
+        node.className = `inline-text-node ${isSel ? "is-selected" : ""}`;
+        node.dataset.tid = item.id;
+        node.style.left = `${leftPx}px`;
+        node.style.top = `${topPx}px`;
+        node.style.pointerEvents = canInteractItems ? "auto" : "none";
+
+        const scaler = document.createElement("div");
+        scaler.className = "inline-textarea-scaler";
+        scaler.style.transform = `scale(${scaleFactor})`;
+
+        const ta = document.createElement("textarea");
+        ta.className = `inline-textarea ${item.bgWhite ? "bg-white-on" : ""}`;
+        ta.rows = 1;
+        ta.placeholder = "文字入力";
+        ta.spellcheck = false;
+        ta.value = item.text;
+        ta.style.color = item.color;
+        ta.readOnly = !(state.tool === "text" || isSel);
+
+        let textBeforeFocus = item.text;
+        let preEditSnap = null;
+
+        const autoFitTextarea = () => {
+          const lines = (ta.value || "文字入力").split("\n");
+          const longest = lines.reduce((m, s) => Math.max(m, s.length), 2);
+          ta.style.width = `${Math.max(46, longest * 16.4 + 14)}px`;
+          ta.style.height = "auto";
+          ta.style.height = `${Math.max(22, ta.scrollHeight)}px`;
+
+          node.style.width = `${Math.max(26, parseFloat(ta.style.width) * scaleFactor)}px`;
+          node.style.height = `${Math.max(18, parseFloat(ta.style.height) * scaleFactor)}px`;
+        };
+
+        ta.addEventListener("focus", () => {
+          if (state.pinchActive) {
+            ta.blur();
+            return;
+          }
+          textBeforeFocus = item.text;
+          preEditSnap = captureAppSnapshot();
+          if (state.selectedTextId !== item.id) {
+            state.selectedLineId = null;
+            state.selectedPenId = null;
+            state.selectedTextId = item.id;
+            syncSubToolbarUI();
+            renderStage();
+            focusTextById(item.id, false);
+          }
+        });
+
+        ta.addEventListener("input", () => {
+          item.text = ta.value;
+          autoFitTextarea();
+        });
+
+        ta.addEventListener("blur", () => {
+          // 既存文字を書き換えた場合、フォーカス前の状態をUndo履歴に積む（新規作成直後の初回入力は作成時に履歴登録済み）
+          if (preEditSnap && textBeforeFocus !== "" && item.text !== textBeforeFocus) {
+            pushUndoSnapshot(preEditSnap);
+          }
+          preEditSnap = null;
+        });
+
+        scaler.appendChild(ta);
+        node.appendChild(scaler);
+        overlay.appendChild(node);
+        autoFitTextarea();
+
+        bindTextDragMove(node, ta, item, fullW, fullH);
+
+        if (isSel) {
+          // 1) 左上外側：位置移動グリップ
+          const moveHit = document.createElement("div");
+          moveHit.title = "ドラッグして位置を移動";
+          moveHit.className = "compact-ctrl-hit";
+          moveHit.style.left = "-20px";
+          moveHit.style.top = "-20px";
+          moveHit.innerHTML = `<span class="w-4 h-4 rounded-full bg-blue-600 text-white shadow flex items-center justify-center"><svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></span>`;
+          bindDedicatedMoveHandle(moveHit, node, ta, item, fullW, fullH);
+          node.appendChild(moveHit);
+
+          // 2) 右上外側：コンパクト削除「×」ボタン
+          const delHit = document.createElement("div");
+          delHit.title = "文字を削除";
+          delHit.className = "compact-ctrl-hit";
+          delHit.style.right = "-20px";
+          delHit.style.top = "-20px";
+          delHit.innerHTML = `<span class="w-4.5 h-4.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] leading-none font-bold shadow border border-white flex items-center justify-center" style="width:18px;height:18px;">×</span>`;
+          const onDel = (e) => {
+            e.stopPropagation();
+            if (e.cancelable) e.preventDefault();
+            pushUndoSnapshot();
+            page.texts = page.texts.filter((t) => t.id !== item.id);
+            state.selectedTextId = null;
+            syncSubToolbarUI();
+            renderOverlay(page);
+          };
+          delHit.addEventListener("mousedown", onDel);
+          delHit.addEventListener("touchstart", onDel, { passive: false });
+          node.appendChild(delHit);
+
+          // 3) ★右下外側：サイズ調整ハンドル（「速すぎ」と「遅すぎ」のちょうど中間の気持ちいい自然な追従感度：係数 0.44）
+          const resizeHit = document.createElement("div");
+          resizeHit.title = "ドラッグで文字サイズ調整";
+          resizeHit.className = "compact-ctrl-hit cursor-nwse-resize";
+          resizeHit.style.right = "-20px";
+          resizeHit.style.bottom = "-20px";
+          resizeHit.innerHTML = `<span class="w-4.5 h-4.5 rounded-full bg-white border-[1.8px] border-blue-600 text-blue-600 shadow flex items-center justify-center" style="width:18px;height:18px;"><svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span>`;
+
+          const startResize = (e) => {
+            if (e.touches && e.touches.length >= 2) return;
+            e.stopPropagation();
+            if (e.cancelable) e.preventDefault();
+            const sx = e.touches ? e.touches[0].clientX : e.clientX;
+            const sy = e.touches ? e.touches[0].clientY : e.clientY;
+            const startUI = item.sizeRatio * 1000;
+            const beforeResizeSnap = captureAppSnapshot();
+            let sizeChanged = false;
+
+            const onMove = (ev) => {
+              if (ev.touches && ev.touches.length >= 2) return;
+              if (ev.cancelable) ev.preventDefault();
+              const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+              const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+
+              // ★前回の 0.18（遅すぎ）と初期の ~0.95（速すぎ）のちょうど中間の快適感度 (0.44)
+              // 右または下方向へ 50px 動かすと約 +22 ポイント自然に拡大し、微調整も大文字化もストレスなく行える
+              const rawDragPx = ((cx - sx) + (cy - sy)) * 0.5;
+              const mediumDeltaUI = (rawDragPx * 0.44) / Math.sqrt(Math.max(0.6, state.zoom));
+              const nextUI = Math.max(12, Math.min(90, startUI + mediumDeltaUI));
+
+              if (Math.abs(nextUI - startUI) > 0.4) sizeChanged = true;
+
+              item.sizeRatio = nextUI / 1000;
+              const newScale = Math.max(8, item.sizeRatio * base) / 16;
+              scaler.style.transform = `scale(${newScale})`;
+              node.style.width = `${Math.max(26, parseFloat(ta.style.width) * newScale)}px`;
+              node.style.height = `${Math.max(18, parseFloat(ta.style.height) * newScale)}px`;
+
+              const roundedUI = Math.round(nextUI);
+              state.fontSizeUI = roundedUI;
+              document.getElementById("slider-font-size").value = String(roundedUI);
+              document.getElementById("label-font-size").textContent = String(roundedUI);
+            };
+
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+              window.removeEventListener("touchmove", onMove);
+              window.removeEventListener("touchend", onUp);
+              if (sizeChanged) {
+                pushUndoSnapshot(beforeResizeSnap);
+              }
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+            window.addEventListener("touchmove", onMove, { passive: false });
+            window.addEventListener("touchend", onUp);
+          };
+
+          resizeHit.addEventListener("mousedown", startResize);
+          resizeHit.addEventListener("touchstart", startResize, { passive: false });
+          node.appendChild(resizeHit);
+        }
+      });
+    }
+
+    function bindDedicatedMoveHandle(handleEl, node, ta, item, fullW, fullH) {
+      const startMove = (e) => {
+        if (e.touches && e.touches.length >= 2) return;
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
+        ta.blur();
+        const sx = e.touches ? e.touches[0].clientX : e.clientX;
+        const sy = e.touches ? e.touches[0].clientY : e.clientY;
+        const ox = item.x;
+        const oy = item.y;
+        const beforeMoveSnap = captureAppSnapshot();
+        let didMove = false;
+
+        const onMove = (ev) => {
+          if (ev.touches && ev.touches.length >= 2) return;
+          if (ev.cancelable) ev.preventDefault();
+          const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+          const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+          if (Math.hypot(cx - sx, cy - sy) > 2) didMove = true;
+          const { vLeft, vTop } = state.view;
+          item.x = Math.max(0, Math.min(0.96, ox + (cx - sx) / fullW));
+          item.y = Math.max(0, Math.min(0.96, oy + (cy - sy) / fullH));
+          node.style.left = `${(item.x - vLeft) * fullW}px`;
+          node.style.top = `${(item.y - vTop) * fullH}px`;
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          window.removeEventListener("touchmove", onMove);
+          window.removeEventListener("touchend", onUp);
+          if (didMove) {
+            pushUndoSnapshot(beforeMoveSnap);
+          }
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+        window.addEventListener("touchmove", onMove, { passive: false });
+        window.addEventListener("touchend", onUp);
+      };
+      handleEl.addEventListener("mousedown", startMove);
+      handleEl.addEventListener("touchstart", startMove, { passive: false });
+    }
+
+    function focusTextById(tid, toEnd = true) {
+      const overlay = document.getElementById("overlay-layer");
+      const node = overlay.querySelector(`[data-tid="${tid}"]`);
+      if (!node) return;
+      const ta = node.querySelector("textarea");
+      if (!ta) return;
+      ta.readOnly = false;
+      ta.focus({ preventScroll: true });
+      if (toEnd) {
+        const len = ta.value.length;
+        ta.setSelectionRange(len, len);
+      }
+    }
+
+    function bindTextDragMove(node, ta, item, fullW, fullH) {
+      let sx = 0, sy = 0, ox = 0, oy = 0, moved = false;
+      let beforeDragSnap = null;
+
+      const onDown = (e) => {
+        if (e.touches && e.touches.length >= 2) return;
+        e.stopPropagation();
+        if (state.tool !== "text" && state.tool !== "select") return;
+
+        sx = e.touches ? e.touches[0].clientX : e.clientX;
+        sy = e.touches ? e.touches[0].clientY : e.clientY;
+        ox = item.x;
+        oy = item.y;
+        moved = false;
+        beforeDragSnap = captureAppSnapshot();
+
+        if (state.selectedTextId !== item.id) {
+          state.selectedLineId = null;
+          state.selectedPenId = null;
+          state.selectedTextId = item.id;
+          syncSubToolbarUI();
+          renderStage();
+          if (state.tool === "text") focusTextById(item.id, false);
+          return;
+        }
+
+        const onMove = (ev) => {
+          if (state.pinchActive || (ev.touches && ev.touches.length >= 2)) return;
+          const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+          const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+          if (!moved && Math.hypot(cx - sx, cy - sy) > 8) {
+            moved = true;
+            ta.blur();
+          }
+          if (moved) {
+            if (ev.cancelable) ev.preventDefault();
+            const { vLeft, vTop } = state.view;
+            item.x = Math.max(0, Math.min(0.96, ox + (cx - sx) / fullW));
+            item.y = Math.max(0, Math.min(0.96, oy + (cy - sy) / fullH));
+            node.style.left = `${(item.x - vLeft) * fullW}px`;
+            node.style.top = `${(item.y - vTop) * fullH}px`;
+          }
+        };
+
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          window.removeEventListener("touchmove", onMove);
+          window.removeEventListener("touchend", onUp);
+          if (moved && beforeDragSnap) {
+            pushUndoSnapshot(beforeDragSnap);
+          }
+          beforeDragSnap = null;
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+        window.addEventListener("touchmove", onMove, { passive: false });
+        window.addEventListener("touchend", onUp);
+      };
+
+      node.addEventListener("mousedown", onDown);
+      node.addEventListener("touchstart", onDown, { passive: true });
+    }
+
+    const overlayLayerEl = document.getElementById("overlay-layer");
+    let textSpawnCandidate = null;
+
+    overlayLayerEl.addEventListener("pointerdown", (e) => {
+      if (state.tool !== "text") return;
+      if (e.target.id !== "overlay-layer") return;
+      if (state.pinchActive || Date.now() < state.pinchCooldownUntil) return;
+      if (!e.isPrimary) {
+        textSpawnCandidate = null;
+        return;
+      }
+      textSpawnCandidate = {
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY
+      };
+    });
+
+    overlayLayerEl.addEventListener("pointerup", (e) => {
+      if (!textSpawnCandidate || e.pointerId !== textSpawnCandidate.pointerId) return;
+      const cand = textSpawnCandidate;
+      textSpawnCandidate = null;
+
+      if (state.tool !== "text") return;
+      if (state.pinchActive || Date.now() < state.pinchCooldownUntil) return;
+      if (Math.hypot(e.clientX - cand.clientX, e.clientY - cand.clientY) > 10) return;
+
+      const hadActiveEmpty =
+        state.selectedTextId &&
+        state.pages[state.currentIndex]?.texts.some(
+          (t) => t.id === state.selectedTextId && !(t.text || "").trim()
+        );
+      cleanupEmptyTexts();
+      if (hadActiveEmpty) {
+        clearSelection();
+        syncSubToolbarUI();
+        renderStage();
+        return;
+      }
+
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+
+      pushUndoSnapshot();
+
+      const rect = overlayLayerEl.getBoundingClientRect();
+      const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const { vLeft, vTop, vW, vH } = state.view;
+
+      const newTxt = {
+        id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        x: Math.max(0.01, Math.min(0.92, vLeft + rx * vW)),
+        y: Math.max(0.01, Math.min(0.93, vTop + ry * vH)),
+        text: "",
+        color: state.color,
+        sizeRatio: state.fontSizeUI / 1000,
+        bgWhite: state.textBgWhite
+      };
+
+      page.texts.push(newTxt);
+      state.selectedLineId = null;
+      state.selectedPenId = null;
+      state.selectedTextId = newTxt.id;
+
+      syncSubToolbarUI();
+      renderOverlay(page);
+      setTimeout(() => focusTextById(newTxt.id, true), 15);
+    });
+
+    // ============================================================
+    // 9. スマホ2本指ピンチズーム＆パン（誤描画完全キャンセル付き）
+    // ============================================================
+    const stageScrollEl = document.getElementById("stage-scroll");
+
+    function abortAnyActiveDrawingForPinch() {
+      textSpawnCandidate = null;
+      state.pointerActive = false;
+      state.actionMode = null;
+      state.pendingHitPenId = null;
+      state.preActionSnapshot = null;
+      state.activeLineObj = null;
+      state.activePenObj = null;
+      if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+        document.activeElement.blur();
+      }
+      const page = state.pages[state.currentIndex];
+      if (page) renderCanvas(page);
+    }
+
+    stageScrollEl.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length >= 2) {
+          e.preventDefault();
+          abortAnyActiveDrawingForPinch();
+          state.pinchActive = true;
+
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          state.pinchStartDist = Math.max(20, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+          state.pinchStartZoom = state.zoom;
+          state.pinchStartMidX = (t1.clientX + t2.clientX) / 2;
+          state.pinchStartMidY = (t1.clientY + t2.clientY) / 2;
+          state.pinchStartScrollLeft = stageScrollEl.scrollLeft;
+          state.pinchStartScrollTop = stageScrollEl.scrollTop;
+        }
+      },
+      { passive: false, capture: true }
+    );
+
+    stageScrollEl.addEventListener(
+      "touchmove",
+      (e) => {
+        if (state.pinchActive && e.touches.length >= 2) {
+          e.preventDefault();
+          const t1 = e.touches[0];
+          const t2 = e.touches[1];
+          const dist = Math.max(20, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+          const scaleRatio = dist / state.pinchStartDist;
+          const nextZoom = Math.max(0.5, Math.min(3.5, Math.round(state.pinchStartZoom * scaleRatio * 100) / 100));
+
+          if (Math.abs(nextZoom - state.zoom) >= 0.02) {
+            state.zoom = nextZoom;
+            document.getElementById("btn-zoom-reset").textContent = `${Math.round(state.zoom * 100)}%`;
+            renderStage();
+          }
+
+          const midX = (t1.clientX + t2.clientX) / 2;
+          const midY = (t1.clientY + t2.clientY) / 2;
+          const zoomFactor = state.zoom / state.pinchStartZoom;
+          stageScrollEl.scrollLeft =
+            state.pinchStartScrollLeft * zoomFactor - (midX - state.pinchStartMidX);
+          stageScrollEl.scrollTop =
+            state.pinchStartScrollTop * zoomFactor - (midY - state.pinchStartMidY);
+        }
+      },
+      { passive: false, capture: true }
+    );
+
+    const endPinchCheck = (e) => {
+      if (state.pinchActive && (!e.touches || e.touches.length < 2)) {
+        if (!e.touches || e.touches.length === 0) {
+          state.pinchActive = false;
+          state.pinchCooldownUntil = Date.now() + 260;
+        }
+      }
+    };
+    stageScrollEl.addEventListener("touchend", endPinchCheck, { capture: true });
+    stageScrollEl.addEventListener("touchcancel", endPinchCheck, { capture: true });
+
+    stageScrollEl.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.15 : -0.15;
+          setZoomLevel(state.zoom + delta, true);
+        }
+      },
+      { passive: false }
+    );
+
+    // ============================================================
+    // 10. キャンバスポインタ操作
+    //     ★フリー線モードでも既存のフリー線の上（線分補間した太め当たり判定）を
+    //       タップすると選択でき、ドラッグすれば新しいフリー線もそのまま描ける
+    // ============================================================
+    const mainCanvas = document.getElementById("main-canvas");
+
+    function getPointerPos(evt) {
+      const rect = mainCanvas.getBoundingClientRect();
+      const cx = evt.touches ? evt.touches[0].clientX : evt.clientX;
+      const cy = evt.touches ? evt.touches[0].clientY : evt.clientY;
+      const px = cx - rect.left;
+      const py = cy - rect.top;
+      const rx = Math.max(0, Math.min(1, px / rect.width));
+      const ry = Math.max(0, Math.min(1, py / rect.height));
+      const { vLeft, vTop, vW, vH } = state.view;
+      return {
+        clientX: cx,
+        clientY: cy,
+        px,
+        py,
+        w: rect.width,
+        h: rect.height,
+        rx,
+        ry,
+        fullX: vLeft + rx * vW,
+        fullY: vTop + ry * vH
+      };
+    }
+
+    function distToSegmentPx(px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+      let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    }
+
+    function hitTestLines(page, pos) {
+      const { dispW, dispH, vLeft, vTop, vW, vH } = state.view;
+      const fullW = dispW / vW;
+      const fullH = dispH / vH;
+
+      if (state.selectedLineId) {
+        const sel = page.lines.find((l) => l.id === state.selectedLineId);
+        if (sel) {
+          const sx1 = (sel.x1 - vLeft) * fullW;
+          const sy1 = (sel.y1 - vTop) * fullH;
+          const sx2 = (sel.x2 - vLeft) * fullW;
+          const sy2 = (sel.y2 - vTop) * fullH;
+          if (Math.hypot(pos.px - sx1, pos.py - sy1) <= 18) return { line: sel, part: "p1" };
+          if (Math.hypot(pos.px - sx2, pos.py - sy2) <= 18) return { line: sel, part: "p2" };
+        }
+      }
+
+      for (let i = page.lines.length - 1; i >= 0; i--) {
+        const ln = page.lines[i];
+        const x1 = (ln.x1 - vLeft) * fullW;
+        const y1 = (ln.y1 - vTop) * fullH;
+        const x2 = (ln.x2 - vLeft) * fullW;
+        const y2 = (ln.y2 - vTop) * fullH;
+        if (distToSegmentPx(pos.px, pos.py, x1, y1, x2, y2) <= 16) {
+          return { line: ln, part: "body" };
+        }
+      }
+      return null;
+    }
+
+    // ★フリー線の当たり判定：点だけでなく「隣り合う点を結ぶ全セグメント」に対して太めの透明ヒット幅（線幅半分＋16px）で確実に拾う
+    function hitTestPens(page, pos) {
+      const { dispW, dispH, vLeft, vTop, vW, vH } = state.view;
+      const fullW = dispW / vW;
+      const fullH = dispH / vH;
+      const base = Math.min(fullW, fullH);
+
+      for (let i = page.pens.length - 1; i >= 0; i--) {
+        const pen = page.pens[i];
+        const pts = pen.points || [];
+        if (!pts.length) continue;
+        const strokeHalfPx = Math.max(2, ((pen.widthRatio || 0.011) * base) / 2);
+        const hitThreshold = strokeHalfPx + 16;
+
+        if (pts.length === 1) {
+          const x = (pts[0].x - vLeft) * fullW;
+          const y = (pts[0].y - vTop) * fullH;
+          if (Math.hypot(pos.px - x, pos.py - y) <= hitThreshold) return pen;
+        } else {
+          for (let j = 0; j < pts.length - 1; j++) {
+            const x1 = (pts[j].x - vLeft) * fullW;
+            const y1 = (pts[j].y - vTop) * fullH;
+            const x2 = (pts[j + 1].x - vLeft) * fullW;
+            const y2 = (pts[j + 1].y - vTop) * fullH;
+            if (distToSegmentPx(pos.px, pos.py, x1, y1, x2, y2) <= hitThreshold) {
+              return pen;
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    function onCanvasDown(evt) {
+      if (state.pinchActive || Date.now() < state.pinchCooldownUntil) return;
+      if (evt.touches && evt.touches.length >= 2) return;
+
+      const page = state.pages[state.currentIndex];
+      if (!page || state.tool === "text") return;
+
+      const pos = getPointerPos(evt);
+
+      // 「確認/選択」または「直線」モード時の直線ヒット判定
+      if (state.tool === "select" || state.tool === "line") {
+        const hit = hitTestLines(page, pos);
+        if (hit) {
+          if (evt.cancelable) evt.preventDefault();
+          cleanupEmptyTexts();
+          state.preActionSnapshot = captureAppSnapshot();
+          state.selectedTextId = null;
+          state.selectedPenId = null;
+          state.selectedLineId = hit.line.id;
+          state.pointerActive = true;
+          state.dragStart = { fullX: pos.fullX, fullY: pos.fullY, clientX: pos.clientX, clientY: pos.clientY };
+          state.origLine = { ...hit.line };
+
+          if (hit.part === "p1") state.actionMode = "line-p1";
+          else if (hit.part === "p2") state.actionMode = "line-p2";
+          else state.actionMode = "line-move";
+
+          syncSubToolbarUI();
+          renderStage();
+          return;
+        }
+      }
+
+      // 「確認/選択」モード時のフリー線ヒット判定
+      if (state.tool === "select") {
+        const hitPen = hitTestPens(page, pos);
+        if (hitPen) {
+          if (evt.cancelable) evt.preventDefault();
+          cleanupEmptyTexts();
+          state.selectedTextId = null;
+          state.selectedLineId = null;
+          state.selectedPenId = hitPen.id;
+          syncSubToolbarUI();
+          renderStage();
+          return;
+        }
+
+        if (state.selectedLineId || state.selectedPenId || state.selectedTextId) {
+          cleanupEmptyTexts();
+          clearSelection();
+          syncSubToolbarUI();
+          renderStage();
+        }
+
+        state.pointerActive = true;
+        state.actionMode = "pan-stage";
+        state.dragStart = {
+          clientX: pos.clientX,
+          clientY: pos.clientY,
+          scrollLeft: stageScrollEl.scrollLeft,
+          scrollTop: stageScrollEl.scrollTop
+        };
+        return;
+      }
+
+      if (evt.cancelable) evt.preventDefault();
+      state.pointerActive = true;
+
+      if (state.tool === "crop") {
+        state.preActionSnapshot = captureAppSnapshot();
+        const handles = getCropHandles(page.crop, pos.w, pos.h);
+        let hitId = null;
+        let best = 26;
+        handles.forEach((h) => {
+          const d = Math.hypot(pos.px - h.x, pos.py - h.y);
+          if (d < best) {
+            best = d;
+            hitId = h.id;
+          }
+        });
+        if (!hitId) {
+          const inside =
+            pos.rx >= page.crop.left &&
+            pos.rx <= 1 - page.crop.right &&
+            pos.ry >= page.crop.top &&
+            pos.ry <= 1 - page.crop.bottom;
+          hitId = inside ? "move" : "br";
+        }
+        state.actionMode = "crop-handle";
+        state.cropHandleId = hitId;
+        state.dragStart = { rx: pos.rx, ry: pos.ry };
+        state.origCrop = { ...page.crop };
+      } else if (state.tool === "line") {
+        state.preActionSnapshot = captureAppSnapshot();
+        clearSelection();
+        state.actionMode = "line-create";
+        state.activeLineObj = {
+          id: `ln_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          x1: pos.fullX,
+          y1: pos.fullY,
+          x2: pos.fullX,
+          y2: pos.fullY,
+          color: state.color,
+          opacity: state.opacity,
+          widthRatio: state.widthRatio
+        };
+        syncSubToolbarUI();
+        renderStage();
+      } else if (state.tool === "pen") {
+        // ★フリー線モード：既存のフリー線の上で押された場合、まずは「タップ選択待ち（pen-hit-pending）」にし、
+        //   そのまま指/マウスを離せばそのフリー線を選択（×ボタン表示）、8px以上ドラッグしたら新しいフリー線の描画へ滑らかに移行！
+        const hitPen = hitTestPens(page, pos);
+        state.preActionSnapshot = captureAppSnapshot();
+
+        if (hitPen) {
+          state.actionMode = "pen-hit-pending";
+          state.pendingHitPenId = hitPen.id;
+          state.dragStart = {
+            clientX: pos.clientX,
+            clientY: pos.clientY,
+            fullX: pos.fullX,
+            fullY: pos.fullY
+          };
+          return;
+        }
+
+        // 何もない場所を押したとき：もし選択中のフリー線があり、かつドラッグせずタップで終わったら選択解除できるようにしつつ新規描画準備
+        state.dragStart = {
+          clientX: pos.clientX,
+          clientY: pos.clientY,
+          fullX: pos.fullX,
+          fullY: pos.fullY,
+          wasPenSelected: Boolean(state.selectedPenId)
+        };
+        clearSelection();
+        state.actionMode = "pen-draw";
+        state.activePenObj = {
+          id: `pen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          color: state.color,
+          opacity: state.opacity,
+          widthRatio: state.widthRatio,
+          points: [{ x: pos.fullX, y: pos.fullY }]
+        };
+        syncSubToolbarUI();
+        renderStage();
+      }
+    }
+
+    function onCanvasMove(evt) {
+      if (state.pinchActive) return;
+      if (evt.touches && evt.touches.length >= 2) {
+        abortAnyActiveDrawingForPinch();
+        return;
+      }
+      if (!state.pointerActive) return;
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      if (evt.cancelable) evt.preventDefault();
+
+      const pos = getPointerPos(evt);
+
+      if (state.actionMode === "pan-stage") {
+        stageScrollEl.scrollLeft = state.dragStart.scrollLeft - (pos.clientX - state.dragStart.clientX);
+        stageScrollEl.scrollTop = state.dragStart.scrollTop - (pos.clientY - state.dragStart.clientY);
+        return;
+      }
+
+      if (state.actionMode === "crop-handle") {
+        const c = page.crop;
+        const o = state.origCrop;
+        const dx = pos.rx - state.dragStart.rx;
+        const dy = pos.ry - state.dragStart.ry;
+        const MIN = 0.07;
+
+        if (state.cropHandleId === "move") {
+          const bw = 1 - o.left - o.right;
+          const bh = 1 - o.top - o.bottom;
+          const nl = Math.max(0, Math.min(1 - bw, o.left + dx));
+          const nt = Math.max(0, Math.min(1 - bh, o.top + dy));
+          c.left = nl;
+          c.right = 1 - bw - nl;
+          c.top = nt;
+          c.bottom = 1 - bh - nt;
+        } else {
+          if (state.cropHandleId.includes("l")) c.left = Math.max(0, Math.min(1 - o.right - MIN, o.left + dx));
+          if (state.cropHandleId.includes("r")) c.right = Math.max(0, Math.min(1 - o.left - MIN, o.right - dx));
+          if (state.cropHandleId.includes("t")) c.top = Math.max(0, Math.min(1 - o.bottom - MIN, o.top + dy));
+          if (state.cropHandleId.includes("b")) c.bottom = Math.max(0, Math.min(1 - o.top - MIN, o.bottom - dy));
+        }
+        renderStage();
+      } else if (state.actionMode === "line-create" && state.activeLineObj) {
+        state.activeLineObj.x2 = pos.fullX;
+        state.activeLineObj.y2 = pos.fullY;
+        renderCanvas(page);
+      } else if (state.actionMode === "line-p1" || state.actionMode === "line-p2" || state.actionMode === "line-move") {
+        const target = page.lines.find((l) => l.id === state.selectedLineId);
+        if (!target) return;
+        if (state.actionMode === "line-p1") {
+          target.x1 = Math.max(0, Math.min(1, pos.fullX));
+          target.y1 = Math.max(0, Math.min(1, pos.fullY));
+        } else if (state.actionMode === "line-p2") {
+          target.x2 = Math.max(0, Math.min(1, pos.fullX));
+          target.y2 = Math.max(0, Math.min(1, pos.fullY));
+        } else {
+          const dx = pos.fullX - state.dragStart.fullX;
+          const dy = pos.fullY - state.dragStart.fullY;
+          target.x1 = Math.max(0, Math.min(1, state.origLine.x1 + dx));
+          target.y1 = Math.max(0, Math.min(1, state.origLine.y1 + dy));
+          target.x2 = Math.max(0, Math.min(1, state.origLine.x2 + dx));
+          target.y2 = Math.max(0, Math.min(1, state.origLine.y2 + dy));
+        }
+        renderStage();
+      } else if (state.actionMode === "pen-hit-pending") {
+        // 既存のフリー線の上から8px以上ドラッグした場合は「新規フリー線の描画」へ切り替え（交差線も自然に描ける）
+        if (Math.hypot(pos.clientX - state.dragStart.clientX, pos.clientY - state.dragStart.clientY) > 8) {
+          clearSelection();
+          state.actionMode = "pen-draw";
+          state.activePenObj = {
+            id: `pen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            color: state.color,
+            opacity: state.opacity,
+            widthRatio: state.widthRatio,
+            points: [
+              { x: state.dragStart.fullX, y: state.dragStart.fullY },
+              { x: pos.fullX, y: pos.fullY }
+            ]
+          };
+          state.pendingHitPenId = null;
+          syncSubToolbarUI();
+          renderStage();
+        }
+      } else if (state.actionMode === "pen-draw" && state.activePenObj) {
+        state.activePenObj.points.push({ x: pos.fullX, y: pos.fullY });
+        renderCanvas(page);
+      }
+    }
+
+    function onCanvasUp() {
+      if (!state.pointerActive) return;
+      state.pointerActive = false;
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+
+      if (state.actionMode === "crop-handle") {
+        const o = state.origCrop;
+        const c = page.crop;
+        const changed =
+          o &&
+          (Math.abs(o.top - c.top) > 0.001 ||
+            Math.abs(o.right - c.right) > 0.001 ||
+            Math.abs(o.bottom - c.bottom) > 0.001 ||
+            Math.abs(o.left - c.left) > 0.001);
+        if (changed && state.preActionSnapshot) {
+          pushUndoSnapshot(state.preActionSnapshot);
+        }
+        renderThumbnails();
+      } else if (state.actionMode === "line-create" && state.activeLineObj) {
+        const ln = state.activeLineObj;
+        state.activeLineObj = null;
+        if (Math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) > 0.008) {
+          if (state.preActionSnapshot) pushUndoSnapshot(state.preActionSnapshot);
+          page.lines.push(ln);
+          state.selectedLineId = ln.id;
+        }
+        syncSubToolbarUI();
+        renderStage();
+      } else if (state.actionMode === "line-p1" || state.actionMode === "line-p2" || state.actionMode === "line-move") {
+        const target = page.lines.find((l) => l.id === state.selectedLineId);
+        const o = state.origLine;
+        const changed =
+          target &&
+          o &&
+          (Math.abs(target.x1 - o.x1) > 0.0005 ||
+            Math.abs(target.y1 - o.y1) > 0.0005 ||
+            Math.abs(target.x2 - o.x2) > 0.0005 ||
+            Math.abs(target.y2 - o.y2) > 0.0005);
+        if (changed && state.preActionSnapshot) {
+          pushUndoSnapshot(state.preActionSnapshot);
+        }
+        syncSubToolbarUI();
+        renderStage();
+      } else if (state.actionMode === "pen-hit-pending") {
+        // ★既存のフリー線をポチッとタップしたとき：そのフリー線を選択状態にして削除「×」ボタンを表示！
+        cleanupEmptyTexts();
+        state.selectedTextId = null;
+        state.selectedLineId = null;
+        state.selectedPenId = state.pendingHitPenId;
+        state.pendingHitPenId = null;
+        syncSubToolbarUI();
+        renderStage();
+      } else if (state.actionMode === "pen-draw" && state.activePenObj) {
+        const pen = state.activePenObj;
+        state.activePenObj = null;
+
+        // どれくらい動かしたか計算（単なる空タップでの誤点描画を防ぎ、選択解除として機能させる）
+        let totalPathLen = 0;
+        for (let i = 1; i < pen.points.length; i++) {
+          totalPathLen += Math.hypot(
+            pen.points[i].x - pen.points[i - 1].x,
+            pen.points[i].y - pen.points[i - 1].y
+          );
+        }
+
+        if (totalPathLen > 0.004 || (!state.dragStart?.wasPenSelected && pen.points.length >= 3)) {
+          if (state.preActionSnapshot) pushUndoSnapshot(state.preActionSnapshot);
+          page.pens.push(pen);
+        }
+        syncSubToolbarUI();
+        renderStage();
+      }
+
+      state.preActionSnapshot = null;
+      state.actionMode = null;
+    }
+
+    mainCanvas.addEventListener("mousedown", onCanvasDown);
+    window.addEventListener("mousemove", onCanvasMove);
+    window.addEventListener("mouseup", onCanvasUp);
+
+    mainCanvas.addEventListener("touchstart", onCanvasDown, { passive: false });
+    window.addEventListener("touchmove", onCanvasMove, { passive: false });
+    window.addEventListener("touchend", onCanvasUp);
+
+    window.addEventListener("resize", () => {
+      if (state.pages.length) renderStage();
+    });
+
+    // ============================================================
+    // 11. 完全同期の最終ページ合成Canvas生成 ＆ 一括印刷 ＆ 20MB以下PDF結合
+    // ============================================================
+    function renderFinalPageCanvasSync(page, scaleMultiplier = 1.0) {
+      const fullW = Math.max(32, Math.round(page.width * scaleMultiplier));
+      const fullH = Math.max(32, Math.round(page.height * scaleMultiplier));
+      const base = Math.min(fullW, fullH);
+
+      const fullC = document.createElement("canvas");
+      fullC.width = fullW;
+      fullC.height = fullH;
+      const ctx = fullC.getContext("2d");
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, fullW, fullH);
+      ctx.drawImage(page.imgEl, 0, 0, fullW, fullH);
+
+      drawPens(ctx, page.pens, fullW, fullH, null);
+      drawLines(ctx, page.lines, fullW, fullH, null);
+
+      page.texts.forEach((item) => {
+        const clean = (item.text || "").trim();
+        if (!clean) return;
+
+        ctx.save();
+        const fontPx = Math.max(9, Math.round(item.sizeRatio * base));
+        ctx.font = `700 ${fontPx}px 'Noto Sans JP', 'Inter', sans-serif`;
+        ctx.textBaseline = "top";
+
+        const lines = clean.split("\n");
+        const lineH = fontPx * 1.25;
+        let maxW = 0;
+        lines.forEach((l) => {
+          maxW = Math.max(maxW, ctx.measureText(l).width);
+        });
+
+        const tx = item.x * fullW;
+        const ty = item.y * fullH;
+        const padX = Math.max(2, fontPx * 0.18);
+        const padY = Math.max(1, fontPx * 0.1);
+
+        if (item.bgWhite) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.fillRect(tx, ty, maxW + padX * 2, lines.length * lineH + padY * 2);
+        }
+
+        ctx.fillStyle = item.color || "#1e293b";
+        lines.forEach((l, idx) => {
+          ctx.fillText(l, tx + padX, ty + padY + idx * lineH);
+        });
+        ctx.restore();
+      });
+
+      const c = page.crop;
+      const sx = Math.round(fullW * c.left);
+      const sy = Math.round(fullH * c.top);
+      const sw = Math.max(16, Math.round(fullW * (1 - c.left - c.right)));
+      const sh = Math.max(16, Math.round(fullH * (1 - c.top - c.bottom)));
+
+      const outC = document.createElement("canvas");
+      outC.width = sw;
+      outC.height = sh;
+      const oCtx = outC.getContext("2d");
+      oCtx.fillStyle = "#ffffff";
+      oCtx.fillRect(0, 0, sw, sh);
+      oCtx.drawImage(fullC, sx, sy, sw, sh, 0, 0, sw, sh);
+
+      fullC.width = 1;
+      fullC.height = 1;
+
+      return {
+        canvas: outC,
+        origCropW: page.width * (1 - c.left - c.right),
+        origCropH: page.height * (1 - c.top - c.bottom)
+      };
+    }
+
+    function triggerDirectBatchPrint() {
+      if (!state.pages.length) return;
+      cleanupEmptyTexts();
+
+      const printRoot = document.getElementById("print-root");
+      printRoot.innerHTML = "";
+
+      const renderedCanvases = [];
+
+      for (let i = 0; i < state.pages.length; i++) {
+        const page = state.pages[i];
+        const maxDim = Math.max(page.width, page.height);
+        const printScale = Math.min(1.0, 2200 / Math.max(1, maxDim));
+        const { canvas } = renderFinalPageCanvasSync(page, printScale);
+        renderedCanvases.push(canvas);
+
+        const sheet = document.createElement("div");
+        sheet.className = "print-sheet";
+        sheet.appendChild(canvas);
+        printRoot.appendChild(sheet);
+      }
+
+      const t0 = performance.now();
+      let blockedOrIgnored = false;
+      try {
+        window.print();
+      } catch (err) {
+        blockedOrIgnored = true;
+      }
+      const elapsed = performance.now() - t0;
+
+      const inIframe = (() => {
+        try {
+          return window.self !== window.top;
+        } catch (_) {
+          return true;
+        }
+      })();
+
+      if (blockedOrIgnored || (inIframe && elapsed < 25)) {
+        openPopupDirectPrintDialog(renderedCanvases);
+      }
+    }
+
+    function openPopupDirectPrintDialog(canvases) {
+      const win = window.open("", "_blank");
+      if (!win) {
+        notify("ポップアップを許可すると直接プリンター選択画面が開きます", "warning");
+        return;
+      }
+
+      const imgsHtml = canvases
+        .map((c) => `<div class="sheet"><img src="${c.toDataURL("image/jpeg", 0.92)}" /></div>`)
+        .join("");
+
+      win.document.open();
+      win.document.write(`<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>一括印刷（全${canvases.length}ページ）</title>
+<style>
+  @page { size: A4; margin: 6mm; }
+  html, body { margin: 0; padding: 0; background: #fff; font-family: sans-serif; }
+  .bar { padding: 10px 16px; background: #0f172a; color: #fff; display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .bar button { background: #2563eb; color: #fff; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; }
+  .sheet { width: 100%; height: 95vh; display: flex; align-items: center; justify-content: center; page-break-after: always; break-after: page; box-sizing: border-box; padding: 4mm; }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
+  .sheet img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  @media print {
+    .bar { display: none !important; }
+    .sheet { height: 282mm; padding: 0; }
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span>全 ${canvases.length} ページの印刷プレビュー（A4設定）</span>
+    <button onclick="window.print()">プリンターを選択して印刷</button>
+  </div>
+  ${imgsHtml}
+  <script>
+    window.onload = function() {
+      setTimeout(function() { window.focus(); window.print(); }, 150);
+    };
+  <\/script>
+</body>
+</html>`);
+      win.document.close();
+    }
+
+    window.addEventListener("afterprint", () => {
+      document.getElementById("print-root").innerHTML = "";
+    });
+
+    async function generateCombinedPdfPass(scaleRatio, jpegQuality, titleText, subPrefix) {
+      const { jsPDF } = window.jspdf;
+      let doc = null;
+
+      for (let i = 0; i < state.pages.length; i++) {
+        const page = state.pages[i];
+        setProgress(true, titleText, `${subPrefix} (${i + 1} / ${state.pages.length} ページ)`, i + 1, state.pages.length);
+        await nextTick();
+
+        const { canvas, origCropW, origCropH } = renderFinalPageCanvasSync(page, scaleRatio);
+        const jpegData = canvas.toDataURL("image/jpeg", jpegQuality);
+        canvas.width = 1;
+        canvas.height = 1;
+
+        const orient = origCropW > origCropH ? "l" : "p";
+        const aspect = origCropW / origCropH;
+        let mmW, mmH;
+        if (orient === "p") {
+          mmW = 210;
+          mmH = Math.round((210 / aspect) * 100) / 100;
+        } else {
+          mmH = 210;
+          mmW = Math.round(210 * aspect * 100) / 100;
+        }
+
+        if (i === 0) {
+          doc = new jsPDF({ orientation: orient, unit: "mm", format: [mmW, mmH], compress: true });
+        } else {
+          doc.addPage([mmW, mmH], orient);
+        }
+        doc.addImage(jpegData, "JPEG", 0, 0, mmW, mmH, undefined, "FAST");
+      }
+
+      return doc.output("blob");
+    }
+
+    function downloadBlob(blob, label) {
+      const mb = (blob.size / (1024 * 1024)).toFixed(2);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      a.href = url;
+      a.download = `${label}_${ymd}_${state.pages.length}P_${mb}MB.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 12000);
+      return mb;
+    }
+
+    async function exportSmartPdfUnder20MB() {
+      if (!state.pages.length) return;
+      cleanupEmptyTexts();
+
+      try {
+        let blob = await generateCombinedPdfPass(
+          1.0,
+          0.92,
+          "高画質のままPDFを結合中...",
+          "解像度を落とさず20MB以下か計測しています"
+        );
+
+        if (blob.size <= MAX_BYTES_20MB) {
+          setProgress(false);
+          const mb = downloadBlob(blob, "まとめ書類_高画質");
+          notify(`20MB以下のため高画質のまま出力しました（${mb} MB）`, "success");
+          return;
+        }
+
+        const steps = [
+          { scale: 0.88, q: 0.82 },
+          { scale: 0.76, q: 0.72 },
+          { scale: 0.64, q: 0.64 },
+          { scale: 0.52, q: 0.55 },
+          { scale: 0.40, q: 0.46 },
+          { scale: 0.30, q: 0.38 }
+        ];
+
+        for (let s = 0; s < steps.length; s++) {
+          const curMB = (blob.size / (1024 * 1024)).toFixed(2);
+          blob = await generateCombinedPdfPass(
+            steps[s].scale,
+            steps[s].q,
+            "20MB以下に自動圧縮中...",
+            `現在 ${curMB} MB のため少しだけ圧縮調整中`
+          );
+          if (blob.size <= MAX_BYTES_20MB) break;
+
+          if (s === steps.length - 1 && blob.size > MAX_BYTES_20MB) {
+            const factor = Math.sqrt((18.8 * 1024 * 1024) / blob.size);
+            blob = await generateCombinedPdfPass(
+              Math.max(0.12, steps[s].scale * factor),
+              0.32,
+              "20MB以下に最終調整中...",
+              "20MB未満に収めています"
+            );
+          }
+        }
+
+        setProgress(false);
+        const finalMB = downloadBlob(blob, "まとめ書類_20MB以下");
+        notify(`20MB以下に調整してPDF出力しました（${finalMB} MB）`, "success");
+      } catch (err) {
+        console.error(err);
+        setProgress(false);
+        notify("PDF結合中にエラーが発生しました", "error");
+      }
+    }
+
+    // ============================================================
+    // 12. UIイベント結線（Undo/Redoショートカット＆フリー線削除完全連携）
+    // ============================================================
+    const fileInput = document.getElementById("file-input");
+    document.getElementById("btn-add-files").addEventListener("click", () => fileInput.click());
+    document.getElementById("btn-hero-select").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => {
+      importFiles(e.target.files);
+      fileInput.value = "";
+    });
+
+    document.getElementById("btn-load-sample").addEventListener("click", loadSamplePages);
+    document.getElementById("btn-hero-sample").addEventListener("click", loadSamplePages);
+
+    // 常設ズームコントロール（－ / 100% / ＋）
+    document.getElementById("btn-zoom-out").addEventListener("click", () => setZoomLevel(state.zoom - 0.25, true));
+    document.getElementById("btn-zoom-in").addEventListener("click", () => setZoomLevel(state.zoom + 0.25, true));
+    document.getElementById("btn-zoom-reset").addEventListener("click", () => setZoomLevel(1.0, false));
+
+    // 範囲選択ボタン＆複数選択解除ボタン
+    document.getElementById("btn-range-mode").addEventListener("click", () => {
+      if (state.pages.length < 2) return;
+      state.rangeSelectMode = !state.rangeSelectMode;
+      state.rangeStartIdx = null;
+      syncMultiSelectControlsUI();
+      renderThumbnails();
+    });
+    document.getElementById("btn-clear-multi-sel").addEventListener("click", clearPageMultiSelection);
+
+    // 左右中央据え置きのページ移動矢印（◀ / ▶）
+    document.getElementById("btn-prev-fixed").addEventListener("click", () => {
+      if (state.currentIndex > 0) switchPage(state.currentIndex - 1);
+    });
+    document.getElementById("btn-next-fixed").addEventListener("click", () => {
+      if (state.currentIndex < state.pages.length - 1) switchPage(state.currentIndex + 1);
+    });
+
+    // ★PCキーボードショートカット（Ctrl+Z / Cmd+Z で戻す、Ctrl+Y / Cmd+Shift+Z で進む、Delete/Backspaceで選択線・文字削除）
+    window.addEventListener("keydown", (e) => {
+      const tag = document.activeElement ? document.activeElement.tagName : "";
+      const isEditingText = tag === "TEXTAREA" || tag === "INPUT";
+
+      if (!isEditingText && (e.ctrlKey || e.metaKey)) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === "z" && e.shiftKey) {
+          e.preventDefault();
+          performRedo();
+          return;
+        }
+        if (keyLower === "y") {
+          e.preventDefault();
+          performRedo();
+          return;
+        }
+        if (keyLower === "z") {
+          e.preventDefault();
+          performUndo();
+          return;
+        }
+      }
+
+      if (isEditingText) return;
+      if (!state.pages.length) return;
+
+      if (e.key === "ArrowLeft" && state.currentIndex > 0) {
+        switchPage(state.currentIndex - 1);
+      } else if (e.key === "ArrowRight" && state.currentIndex < state.pages.length - 1) {
+        switchPage(state.currentIndex + 1);
+      } else if (e.key === "Escape") {
+        if (state.selectedLineId || state.selectedPenId || state.selectedTextId) {
+          clearSelection();
+          syncSubToolbarUI();
+          renderStage();
+        } else if (state.selectedPageIds.size > 0 || state.rangeSelectMode) {
+          clearPageMultiSelection();
+        }
+      } else if ((e.key === "Delete" || e.key === "Backspace") && (state.selectedLineId || state.selectedPenId || state.selectedTextId)) {
+        e.preventDefault();
+        deleteSelectedObject();
+      }
+    });
+
+    // 外部ファイルのドラッグ＆ドロップ読み込み
+    const dropMask = document.getElementById("drop-mask");
+    let dragCnt = 0;
+    window.addEventListener("dragenter", (e) => {
+      if (state.thumbDraggingIndices !== null) return;
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      dragCnt++;
+      dropMask.classList.remove("hidden");
+    });
+    window.addEventListener("dragover", (e) => {
+      if (state.thumbDraggingIndices !== null) return;
+      e.preventDefault();
+    });
+    window.addEventListener("dragleave", (e) => {
+      if (state.thumbDraggingIndices !== null) return;
+      e.preventDefault();
+      dragCnt--;
+      if (dragCnt <= 0) {
+        dragCnt = 0;
+        dropMask.classList.add("hidden");
+      }
+    });
+    window.addEventListener("drop", (e) => {
+      if (state.thumbDraggingIndices !== null) return;
+      e.preventDefault();
+      dragCnt = 0;
+      dropMask.classList.add("hidden");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        importFiles(e.dataTransfer.files);
+      }
+    });
+
+    // モード切替（フリー線モードに切り替えても既存のフリー線選択ができるように維持）
+    document.querySelectorAll(".tool-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cleanupEmptyTexts();
+        state.tool = btn.dataset.tool;
+        if (state.tool === "crop") {
+          clearSelection();
+        } else if (state.tool === "pen") {
+          state.selectedLineId = null;
+          state.selectedTextId = null;
+        } else if (state.tool === "line") {
+          state.selectedPenId = null;
+          state.selectedTextId = null;
+        }
+        syncToolTabsUI();
+        syncSubToolbarUI();
+        renderStage();
+      });
+    });
+
+    // トリミング：このページをリセット ＆ 全ページに適用（いずれもUndo/Redo対応）
+    document.getElementById("btn-crop-reset").addEventListener("click", () => {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      const hasCrop = page.crop.top > 0 || page.crop.right > 0 || page.crop.bottom > 0 || page.crop.left > 0;
+      if (hasCrop) pushUndoSnapshot();
+      page.crop = { top: 0, right: 0, bottom: 0, left: 0 };
+      renderThumbnails();
+      renderStage();
+      notify("このページのトリミングをリセットしました");
+    });
+
+    document.getElementById("btn-crop-apply-all").addEventListener("click", () => {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      askConfirm({
+        title: "全ページへのトリミング適用",
+        desc: "全ページにこちらの範囲が適用されますが、よろしいですか？",
+        okText: "適用する",
+        onOk: () => {
+          pushUndoSnapshot();
+          const copy = { ...page.crop };
+          state.pages.forEach((p) => {
+            p.crop = { ...copy };
+          });
+          renderThumbnails();
+          renderStage();
+          notify(`全 ${state.pages.length} ページにトリミング範囲を適用しました`, "success");
+        }
+      });
+    });
+
+    // 色パレット（Undo/Redo対応）
+    document.querySelectorAll(".color-swatch").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
+      btn.addEventListener("click", () => {
+        const nextColor = btn.dataset.color;
+        state.color = nextColor;
+        const page = state.pages[state.currentIndex];
+        if (page && state.selectedLineId) {
+          const ln = page.lines.find((l) => l.id === state.selectedLineId);
+          if (ln && ln.color !== nextColor) {
+            pushUndoSnapshot();
+            ln.color = nextColor;
+          }
+        }
+        if (page && state.selectedPenId) {
+          const pen = page.pens.find((p) => p.id === state.selectedPenId);
+          if (pen && pen.color !== nextColor) {
+            pushUndoSnapshot();
+            pen.color = nextColor;
+          }
+        }
+        if (page && state.selectedTextId) {
+          const tx = page.texts.find((t) => t.id === state.selectedTextId);
+          if (tx && tx.color !== nextColor) {
+            pushUndoSnapshot();
+            tx.color = nextColor;
+          }
+        }
+        syncSubToolbarUI();
+        renderStage();
+      });
+    });
+
+    // 線の濃さ（Undo/Redo対応）
+    document.querySelectorAll(".opacity-opt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextOp = parseFloat(btn.dataset.opacity);
+        state.opacity = nextOp;
+        const page = state.pages[state.currentIndex];
+        if (page && state.selectedLineId) {
+          const ln = page.lines.find((l) => l.id === state.selectedLineId);
+          if (ln && Math.abs(ln.opacity - nextOp) > 0.01) {
+            pushUndoSnapshot();
+            ln.opacity = nextOp;
+          }
+        }
+        if (page && state.selectedPenId) {
+          const pen = page.pens.find((p) => p.id === state.selectedPenId);
+          if (pen && Math.abs(pen.opacity - nextOp) > 0.01) {
+            pushUndoSnapshot();
+            pen.opacity = nextOp;
+          }
+        }
+        syncSubToolbarUI();
+        renderStage();
+      });
+    });
+
+    // 線の太さ（Undo/Redo対応）
+    document.querySelectorAll(".width-opt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextW = parseFloat(btn.dataset.width);
+        state.widthRatio = nextW;
+        const page = state.pages[state.currentIndex];
+        if (page && state.selectedLineId) {
+          const ln = page.lines.find((l) => l.id === state.selectedLineId);
+          if (ln && Math.abs(ln.widthRatio - nextW) > 0.0005) {
+            pushUndoSnapshot();
+            ln.widthRatio = nextW;
+          }
+        }
+        if (page && state.selectedPenId) {
+          const pen = page.pens.find((p) => p.id === state.selectedPenId);
+          if (pen && Math.abs(pen.widthRatio - nextW) > 0.0005) {
+            pushUndoSnapshot();
+            pen.widthRatio = nextW;
+          }
+        }
+        syncSubToolbarUI();
+        renderStage();
+      });
+    });
+
+    // 文字サイズ（上部バー － / スライダー / ＋、Undo/Redo対応）
+    let sliderBeforeSnap = null;
+    const fontSliderEl = document.getElementById("slider-font-size");
+
+    function changeFontSizeUI(val, recordUndo = false) {
+      const clamped = Math.max(12, Math.min(90, val));
+      state.fontSizeUI = clamped;
+      fontSliderEl.value = String(clamped);
+      document.getElementById("label-font-size").textContent = String(clamped);
+
+      const page = state.pages[state.currentIndex];
+      if (page && state.selectedTextId) {
+        const tx = page.texts.find((t) => t.id === state.selectedTextId);
+        if (tx) {
+          if (recordUndo && Math.abs(tx.sizeRatio * 1000 - clamped) > 0.5) {
+            pushUndoSnapshot();
+          }
+          tx.sizeRatio = clamped / 1000;
+          renderOverlay(page);
+        }
+      }
+    }
+
+    fontSliderEl.addEventListener("pointerdown", () => {
+      if (state.selectedTextId) sliderBeforeSnap = captureAppSnapshot();
+    });
+    fontSliderEl.addEventListener("input", (e) => {
+      changeFontSizeUI(parseInt(e.target.value, 10), false);
+    });
+    fontSliderEl.addEventListener("change", () => {
+      if (sliderBeforeSnap) {
+        pushUndoSnapshot(sliderBeforeSnap);
+        sliderBeforeSnap = null;
+      }
+    });
+
+    document.getElementById("btn-font-minus").addEventListener("mousedown", (e) => e.preventDefault());
+    document.getElementById("btn-font-minus").addEventListener("click", () => changeFontSizeUI(state.fontSizeUI - 3, true));
+    document.getElementById("btn-font-plus").addEventListener("mousedown", (e) => e.preventDefault());
+    document.getElementById("btn-font-plus").addEventListener("click", () => changeFontSizeUI(state.fontSizeUI + 3, true));
+
+    // 背景白: OFF / ON（Undo/Redo対応）
+    document.getElementById("btn-text-bg").addEventListener("mousedown", (e) => e.preventDefault());
+    document.getElementById("btn-text-bg").addEventListener("click", () => {
+      const page = state.pages[state.currentIndex];
+      if (page && state.selectedTextId) {
+        const tx = page.texts.find((t) => t.id === state.selectedTextId);
+        if (tx) {
+          pushUndoSnapshot();
+          tx.bgWhite = !tx.bgWhite;
+          state.textBgWhite = tx.bgWhite;
+          syncSubToolbarUI();
+          renderOverlay(page);
+          return;
+        }
+      }
+      state.textBgWhite = !state.textBgWhite;
+      syncSubToolbarUI();
+    });
+
+    // 選択中の直線・フリー線・テキスト削除（Undo/Redo対応）
+    function deleteSelectedObject() {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      if (!state.selectedLineId && !state.selectedPenId && !state.selectedTextId) return;
+
+      pushUndoSnapshot();
+
+      if (state.selectedLineId) {
+        page.lines = page.lines.filter((l) => l.id !== state.selectedLineId);
+        state.selectedLineId = null;
+      }
+      if (state.selectedPenId) {
+        page.pens = page.pens.filter((p) => p.id !== state.selectedPenId);
+        state.selectedPenId = null;
+      }
+      if (state.selectedTextId) {
+        page.texts = page.texts.filter((t) => t.id !== state.selectedTextId);
+        state.selectedTextId = null;
+      }
+      syncSubToolbarUI();
+      renderStage();
+    }
+    document.getElementById("btn-delete-selected").addEventListener("click", deleteSelectedObject);
+
+    // 90度回転（Undo/Redo対応）
+    document.getElementById("btn-rotate").addEventListener("click", async () => {
+      const page = state.pages[state.currentIndex];
+      if (!page) return;
+      cleanupEmptyTexts();
+      pushUndoSnapshot();
+
+      const c = document.createElement("canvas");
+      c.width = page.height;
+      c.height = page.width;
+      const ctx = c.getContext("2d");
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(page.imgEl, -page.width / 2, -page.height / 2);
+
+      const newUrl = c.toDataURL("image/jpeg", 0.93);
+      page.srcDataUrl = newUrl;
+      page.imgEl = await loadImageElement(newUrl);
+      page.width = c.width;
+      page.height = c.height;
+
+      const old = { ...page.crop };
+      page.crop = { top: old.left, right: old.top, bottom: old.right, left: old.bottom };
+      c.width = 1;
+      c.height = 1;
+
+      refreshUI();
+      renderStage();
+      notify("ページを90度回転しました");
+    });
+
+    // ★「戻す（Undo）」と「進む（Redo）」ボタン結線
+    document.getElementById("btn-undo").addEventListener("click", performUndo);
+    document.getElementById("btn-redo").addEventListener("click", performRedo);
+
+    // このページの書き込み全消去（間違えて消しても「戻す」で一発復活可能）
+    document.getElementById("btn-clear-page").addEventListener("click", () => {
+      const page = state.pages[state.currentIndex];
+      if (!page || (!page.lines.length && !page.pens.length && !page.texts.length)) return;
+      askConfirm({
+        title: "書き込みの消去",
+        desc: "このページの直線・フリー線・テキストをすべて消去しますか？（消去後も「戻す」ボタンで復元できます）",
+        okText: "消去する",
+        danger: true,
+        onOk: () => {
+          pushUndoSnapshot();
+          page.lines = [];
+          page.pens = [];
+          page.texts = [];
+          clearSelection();
+          syncSubToolbarUI();
+          renderStage();
+          notify("このページの書き込みを消去しました");
+        }
+      });
+    });
+
+    // 全ページクリア（間違えてクリアしても「戻す」で復元可能）
+    document.getElementById("btn-clear-all").addEventListener("click", () => {
+      if (!state.pages.length) return;
+      askConfirm({
+        title: "全ページのクリア",
+        desc: `読み込んでいる全 ${state.pages.length} ページをすべてクリアしますか？`,
+        okText: "すべてクリア",
+        danger: true,
+        onOk: () => {
+          pushUndoSnapshot();
+          state.pages = [];
+          state.currentIndex = 0;
+          state.zoom = 1.0;
+          state.selectedPageIds.clear();
+          state.rangeSelectMode = false;
+          state.rangeStartIdx = null;
+          clearSelection();
+          refreshUI();
+          notify("すべてのページをクリアしました");
+        }
+      });
+    });
+
+    // 一括印刷 ＆ PDF結合(20MB以下)
+    document.getElementById("btn-batch-print").addEventListener("click", triggerDirectBatchPrint);
+    document.getElementById("btn-export-pdf").addEventListener("click", exportSmartPdfUnder20MB);
+  </script>
+</body>
+</html>
